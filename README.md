@@ -118,6 +118,7 @@ ncspcpp runs `<binary> --version` at startup and every 6 hours to read the build
 
 ## Caveats
 
+- **Playlists you do not own are play-only.** Since the February 2026 API change, Spotify's Web API returns `403` for the tracks of playlists you merely follow (including Spotify's own). Enter or `P` on such a playlist plays it, but ncspcpp cannot list or copy its tracks. Only apps in Spotify's Extended Quota Mode are exempt.
 - The Spotify February 2026 API changes are applied (`/playlists/{id}/items`, `POST /me/playlists`, `/me/library`). Development Mode apps are limited (Premium owner, 5 users, search returns 10 per page).
 - Not tested against live Spotify or a real Soloist; the request shapes come from the docs. `/me/library` sends the URIs in both the query and the body because the docs do not say which, and playlist reordering reuses the old `range_start` / `insert_before` body.
 - Soloist's WebSocket API has no authentication. Keep it bound to `127.0.0.1`. Its API key is passed on its command line when `autostart` is on, so it is visible in `ps` to other local users.

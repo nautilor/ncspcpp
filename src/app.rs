@@ -323,6 +323,11 @@ impl App {
                 e.name.clone(),
                 Source::AlbumTracks { id: e.id.clone(), uri: e.uri.clone(), name: e.name.clone() },
             ),
+            // Since Feb 2026 the Web API only lists tracks of playlists you own or collaborate on.
+            Kind::Playlist if !e.owned => {
+                self.play_container();
+                return;
+            }
             Kind::Playlist => (
                 e.name.clone(),
                 Source::PlaylistItems { id: e.id.clone(), uri: e.uri.clone(), owned: e.owned },
@@ -386,7 +391,12 @@ impl App {
             if api.play(&device, &req).await.is_err() {
                 let _ = ws.send(cmd_with("play", json!({"uri": e.uri})));
             }
-            Ok((format!("Playing {}", e.name), false))
+            let note = if e.kind == Kind::Playlist && !e.owned {
+                " (read-only: Spotify does not let apps list tracks of playlists you don't own)"
+            } else {
+                ""
+            };
+            Ok((format!("Playing {}{note}", e.name), false))
         });
     }
 

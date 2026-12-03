@@ -94,7 +94,13 @@ impl Api {
             ),
             (None, Source::Root | Source::Queue) => bail!("source is not fetchable"),
         };
-        let v = self.call(Method::GET, &path, &query, None).await?;
+        let v = self.call(Method::GET, &path, &query, None).await.map_err(|e| {
+            if matches!(src, Source::PlaylistItems { .. }) && e.to_string().starts_with("403") {
+                anyhow!("Spotify only lets apps read tracks of playlists you own or collaborate on ({e})")
+            } else {
+                e
+            }
+        })?;
 
         // Where the paging object lives depends on the endpoint.
         let paging = match src {
