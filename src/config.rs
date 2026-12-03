@@ -27,6 +27,10 @@ pub struct SoloistConfig {
     pub api_key_file: String,
     /// Extra environment variables for the Soloist process (e.g. PIPEWIRE_CONFIG_DIR on NixOS).
     pub env: std::collections::HashMap<String, String>,
+    /// Desktop notifications when the Soloist build is about to expire (builds last 90 days).
+    pub notify_expiry: bool,
+    /// Start warning this many days before expiry (at most one notification per day).
+    pub notify_days: u32,
 }
 
 impl Default for Config {
@@ -44,6 +48,8 @@ impl Default for SoloistConfig {
             device_name: "ncspcpp".into(),
             api_key_file: String::new(),
             env: Default::default(),
+            notify_expiry: false,
+            notify_days: 14,
         }
     }
 }
@@ -66,6 +72,9 @@ binary = "soloist"
 device_name = "ncspcpp"
 # File holding your Soloist API key (only used with autostart). $SOLOIST_API_KEY also works.
 api_key_file = ""
+# Desktop notification before the Soloist build expires (builds stop working after 90 days).
+notify_expiry = false
+notify_days = 14
 # Extra environment for Soloist, e.g. on NixOS (path of `nix build nixpkgs#pipewire --no-link --print-out-paths`):
 # [soloist.env]
 # PIPEWIRE_CONFIG_DIR = "/nix/store/...-pipewire-.../share/pipewire"

@@ -4,6 +4,7 @@ mod auth;
 mod config;
 mod model;
 mod mpris;
+mod notify;
 mod player;
 mod ui;
 
@@ -60,6 +61,9 @@ async fn main() -> Result<()> {
     let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
     player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
     let mut app = App::new(api, tx.clone(), ws_tx.clone(), cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
+    if cfg.soloist.notify_expiry {
+        tokio::spawn(notify::watch(cfg.soloist.binary.clone(), cfg.soloist.notify_days, tx.clone()));
+    }
     if cfg.mpris {
         let (snap_tx, snap_rx) = tokio::sync::watch::channel(player::PlayerState::new(cfg.soloist.device_name.clone()));
         app.set_snapshots(snap_tx);

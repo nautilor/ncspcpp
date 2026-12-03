@@ -94,6 +94,18 @@ Desktop media keys, `waybar`/`polybar` modules and notification daemons see it t
 | `n` `R` `J` `K` | new playlist, rename, move track down/up |
 | `u` | refresh |
 
+## Soloist expiry reminder
+
+Soloist builds stop working 90 days after their build date (exit code 10). To get a desktop notification before that, and again once it has happened:
+
+```toml
+[soloist]
+notify_expiry = true   # default: false
+notify_days = 14       # start warning this many days ahead; at most one notification per day
+```
+
+ncspcpp runs `<binary> --version` at startup and every 6 hours to read the build date, and sends the notification over D-Bus (any notification daemon works). The expiry notification stays until dismissed. Replace the binary with a fresh download; pairing and API key stay valid.
+
 ## NixOS troubleshooting
 
 - **Device never shows in the Spotify app:** the firewall blocks mDNS (UDP 5353) or Soloist's random ZeroConf TCP port. Open them on your LAN interface, e.g. `networking.firewall.interfaces.wlp1s0 = { allowedUDPPorts = [ 5353 ]; allowedTCPPortRanges = [ { from = 1024; to = 65535; } ]; };`.
