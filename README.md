@@ -84,7 +84,8 @@ The UI uses [Nerd Font](https://www.nerdfonts.com/) glyphs (play/pause, volume l
 | Keys | Action |
 |---|---|
 | `1` / `2` / `3` | queue / library / search |
-| `/`, `Tab` | search; cycle songs/albums/artists/playlists |
+| `/`, `Tab` | search Spotify; cycle songs/albums/artists/playlists |
+| `F`, `]`, `[` | find in the current list (e.g. one of your playlists); next / previous match |
 | `j` `k` `g` `G` `PgUp` `PgDn` | move |
 | `Enter` / `l`, `h` / `Backspace` | open or play / back |
 | `P` | play whole album, playlist or artist |

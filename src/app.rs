@@ -33,6 +33,7 @@ pub enum Screen {
 
 pub enum InputAction {
     Search,
+    Find,
     NewPlaylist { add_uris: Vec<String> },
     Rename { id: String },
 }
@@ -71,6 +72,9 @@ pub struct App {
     ws: UnboundedSender<Value>,
     next_req: u64,
     resume_at: Option<Instant>,
+    find: String,
+    finding: bool,
+    find_resume: usize,
     snapshots: Option<tokio::sync::watch::Sender<PlayerState>>,
 }
 
@@ -97,6 +101,9 @@ impl App {
             ws,
             next_req: 1,
             resume_at: None,
+            find: String::new(),
+            finding: false,
+            find_resume: 0,
             snapshots: None,
         }
     }
@@ -226,6 +233,13 @@ impl App {
         }
         if let Err(e) = &res {
             self.error(e.clone());
+        }
+        if self.finding {
+            // A find was waiting for more pages: continue where the loaded entries ended.
+            self.finding = false;
+            if res.is_ok() {
+                self.find_step(self.find_resume, true);
+            }
         }
         check.retain(|u| !self.liked.contains(u));
         if !check.is_empty() {
@@ -582,8 +596,19 @@ impl App {
             KeyCode::Char('2') => self.screen = Screen::Browse,
             KeyCode::Char('3') => self.screen = Screen::Search,
             KeyCode::Char('/') => {
-                self.modal = Modal::Input { title: "Search".into(), buf: self.search_q.clone(), action: InputAction::Search }
+                self.modal = Modal::Input { title: "Search Spotify".into(), buf: self.search_q.clone(), action: InputAction::Search }
             }
+            KeyCode::Char('F') => {
+                self.modal = Modal::Input { title: "Find in this list".into(), buf: self.find.clone(), action: InputAction::Find }
+            }
+            KeyCode::Char(']') => {
+                let s = self.cur().sel + 1;
+                self.find_step(s, true);
+            }
+            KeyCode::Char('[') => match self.cur().sel.checked_sub(1) {
+                Some(s) => self.find_step(s, false),
+                None => self.info("No earlier match"),
+            },
             KeyCode::Char('j') | KeyCode::Down => self.cur().move_sel(1),
             KeyCode::Char('k') | KeyCode::Up => self.cur().move_sel(-1),
             KeyCode::PageDown | KeyCode::Char('d') if ctrl || k.code == KeyCode::PageDown => self.cur().move_sel(page),
@@ -653,6 +678,40 @@ impl App {
             _ => {}
         }
         self.maybe_more();
+    }
+
+    /// Move the cursor to the next (or previous) entry of the current list matching the find text,
+    /// loading further pages when searching forward past the loaded entries.
+    fn find_step(&mut self, start: usize, forward: bool) {
+        let pat = self.find.clone();
+        if pat.is_empty() {
+            self.info("Press F to enter a find text");
+            return;
+        }
+        let f = self.cur();
+        let hit = if forward {
+            (start..f.entries.len()).find(|&i| entry_matches(&f.entries[i], &pat))
+        } else {
+            (0..=start.min(f.entries.len().saturating_sub(1))).rev().find(|&i| entry_matches(&f.entries[i], &pat))
+        };
+        let more = f.next.is_some();
+        let loaded = f.entries.len();
+        match hit {
+            Some(i) => {
+                f.sel = i;
+                self.finding = false;
+            }
+            None if forward && more => {
+                self.finding = true;
+                self.find_resume = loaded;
+                self.info(format!("Looking for '{pat}'..."));
+                self.load(true);
+            }
+            None => {
+                self.finding = false;
+                self.info(format!("No more matches for '{pat}'"));
+            }
+        }
     }
 
     fn run_search(&mut self) {
@@ -735,6 +794,11 @@ impl App {
                 self.search_q = text;
                 self.run_search();
             }
+            InputAction::Find => {
+                self.find = text.to_lowercase();
+                let s = self.cur().sel;
+                self.find_step(s, true);
+            }
             InputAction::NewPlaylist { add_uris } => self.spawn(async move {
                 let p = api.create_playlist(&text).await?;
                 if !add_uris.is_empty() {
@@ -764,5 +828,63 @@ impl App {
                 self.status = None;
             }
         }
+    }
+}
+
+fn entry_matches(e: &Entry, pat_lower: &str) -> bool {
+    [&e.name, &e.artist, &e.album].iter().any(|s| s.to_lowercase().contains(pat_lower))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::Auth;
+
+    fn app() -> App {
+        std::env::set_var("XDG_DATA_HOME", std::env::temp_dir().join("ncspcpp-test"));
+        let http = reqwest::Client::new();
+        let auth = Arc::new(Auth::new("x".into(), 1, http.clone()).unwrap());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ws, _wrx) = tokio::sync::mpsc::unbounded_channel();
+        App::new(Arc::new(Api::new(http, auth)), tx, ws, "dev".into(), "127.0.0.1:1".into())
+    }
+
+    fn playlist(name: &str) -> Entry {
+        parse_playlist(&json!({"uri": format!("spotify:playlist:{name}"), "id": name, "name": name, "owner": {"id": "me"}}), "me").unwrap()
+    }
+
+    #[tokio::test]
+    async fn find_jumps_forwards_and_backwards_case_insensitively() {
+        let mut a = app();
+        a.browse.last_mut().unwrap().entries = ["Rock", "Jazz Classics", "Lo-fi", "jazz night"].map(playlist).to_vec();
+        a.find = "jazz".into();
+        a.find_step(0, true);
+        assert_eq!(a.cur().sel, 1);
+        a.find_step(2, true);
+        assert_eq!(a.cur().sel, 3);
+        a.find_step(2, false);
+        assert_eq!(a.cur().sel, 1);
+        a.find_step(4, true); // nothing after the last match, no more pages
+        assert_eq!(a.cur().sel, 1);
+        assert!(!a.finding);
+    }
+
+    #[tokio::test]
+    async fn find_loads_next_page_when_no_match_yet() {
+        let mut a = app();
+        let f = a.browse.last_mut().unwrap();
+        f.entries = ["Rock", "Pop"].map(playlist).to_vec();
+        f.source = Source::Liked; // any fetchable source
+        f.next = Some("https://invalid.example/next".into());
+        a.find = "jazz".into();
+        a.find_step(0, true);
+        assert!(a.finding);
+        assert_eq!(a.find_resume, 2);
+        // the next page arrives with a match
+        let req = a.cur().req;
+        let page = Page { entries: vec![playlist("Late Jazz")], next: None };
+        a.on_page(req, true, Ok(page));
+        assert_eq!(a.cur().sel, 2);
+        assert!(!a.finding);
     }
 }

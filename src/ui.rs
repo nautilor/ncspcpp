@@ -390,7 +390,8 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 const HELP: &str = "\
- Views        1 queue   2 library   3 search   / new search   Tab search type
+ Views        1 queue   2 library   3 search   / search Spotify   Tab search type
+ Find         F find in this list   ] next match   [ previous match
  Move         j/k up/down   g/G top/bottom   PgUp/PgDn   Enter/l open or play   h/Backspace back
  Playback     Enter play song (in its album/playlist)   P play album/playlist/artist
               p pause/resume   s stop   > next   < prev   f/b seek +/-10s (click bar to seek)
@@ -406,7 +407,7 @@ fn draw_modal(f: &mut Tui, app: &App, area: Rect) {
     match &app.modal {
         Modal::None => {}
         Modal::Help => {
-            let r = centered(area, 100, 15);
+            let r = centered(area, 100, 16);
             f.render_widget(Clear, r);
             f.render_widget(
                 Paragraph::new(HELP).block(Block::default().borders(Borders::ALL).title(" ncspcpp help ")),
