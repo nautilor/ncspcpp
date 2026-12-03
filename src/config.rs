@@ -11,6 +11,8 @@ pub struct Config {
     pub redirect_port: u16,
     /// Expose an MPRIS D-Bus service so `playerctl` and media keys work.
     pub mpris: bool,
+    /// Use Nerd Font glyphs (needs a patched font in the terminal); false = plain ASCII/Unicode.
+    pub nerd_fonts: bool,
     pub soloist: SoloistConfig,
 }
 
@@ -35,7 +37,7 @@ pub struct SoloistConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { client_id: String::new(), redirect_port: 8898, mpris: true, soloist: SoloistConfig::default() }
+        Config { client_id: String::new(), redirect_port: 8898, mpris: true, nerd_fonts: true, soloist: SoloistConfig::default() }
     }
 }
 
@@ -62,6 +64,8 @@ client_id = ""
 redirect_port = 8898
 # Expose an MPRIS D-Bus service (playerctl, media keys, desktop widgets).
 mpris = true
+# Nerd Font icons (set false if your terminal font is not a Nerd Font).
+nerd_fonts = true
 
 [soloist]
 # Address of Soloist's WebSocket API: soloist --device-name ncspcpp --api-key KEY --ws 127.0.0.1:9090

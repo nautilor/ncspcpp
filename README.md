@@ -73,6 +73,10 @@ playerctl -p ncspcpp metadata --format '{{artist}} - {{title}}'
 
 Desktop media keys, `waybar`/`polybar` modules and notification daemons see it too.
 
+## Nerd Font icons
+
+The UI uses [Nerd Font](https://www.nerdfonts.com/) glyphs (play/pause, volume level, shuffle/repeat, heart for liked songs, album/artist/playlist icons, a thin progress line). Your terminal needs a Nerd Font (v3+). Without one, set `nerd_fonts = false` for the plain ASCII look.
+
 ## Keys
 
 `?` shows this in the client.

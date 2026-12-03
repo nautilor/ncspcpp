@@ -61,6 +61,7 @@ async fn main() -> Result<()> {
     let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
     player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
     let mut app = App::new(api, tx.clone(), ws_tx.clone(), cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
+    app.nerd = cfg.nerd_fonts;
     if cfg.soloist.notify_expiry {
         tokio::spawn(notify::watch(cfg.soloist.binary.clone(), cfg.soloist.notify_days, tx.clone()));
     }
