@@ -1,0 +1,87 @@
+# ncspcpp
+
+An ncmpcpp-style terminal Spotify client written in Rust.
+
+- **Playback** goes through [Spotify Soloist](https://developer.spotify.com/blog/2026-08-13-introducing-spotify-soloist), a headless Spotify Connect client. ncspcpp controls it over Soloist's local WebSocket API.
+- **Library, search and playlists** use the Spotify Web API (OAuth PKCE). Playlist and library changes sync with Spotify immediately.
+
+Soloist only plays audio and controls playback. It has no catalogue or playlist API, which is why the Web API is needed too.
+
+## Setup
+
+1. **Spotify app.** Create one at <https://developer.spotify.com/dashboard>. Add the redirect URI `http://127.0.0.1:8898/callback`. Copy the Client ID.
+2. **Soloist.** Soloist is not in nixpkgs and its binaries may not be redistributed. Download it from the [Soloist docs](https://developer.spotify.com/documentation/soloist/tutorials/getting-started). Get your API key from <https://developer.spotify.com/dashboard/soloist> (Premium required). Builds expire after 90 days.
+3. **Config**, `~/.config/ncspcpp/config.toml`. It is created on first run.
+
+   ```toml
+   client_id = "your-client-id"
+
+   [soloist]
+   ws_addr = "127.0.0.1:9090"
+   autostart = true                 # ncspcpp starts and stops Soloist
+   binary = "/path/to/soloist"
+   device_name = "ncspcpp"
+   api_key_file = "/path/to/key"    # or export SOLOIST_API_KEY
+   ```
+
+   Without `autostart`, run Soloist yourself: `soloist --device-name ncspcpp --api-key KEY --ws 127.0.0.1:9090`.
+4. **Pair once.** With Soloist running, open the Spotify app on the same network and select the `ncspcpp` device. Soloist stores the session.
+5. **Log in.** The first `ncspcpp` run opens a browser for authorization. `ncspcpp login` redoes it.
+
+## Build and install
+
+```sh
+nix develop              # builds the client; target/release/ncspcpp is put on PATH
+nix run .                # build and run from the flake
+```
+
+NixOS:
+
+```nix
+{
+  inputs.ncspcpp.url = "path:/home/edoardo/Sources/PERSONAL/ncspcpp"; # or a git URL
+
+  outputs = { nixpkgs, ncspcpp, ... }: {
+    nixosConfigurations.host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ncspcpp.nixosModules.default
+        {
+          programs.ncspcpp.enable = true;
+          # Optional system-wide defaults (/etc/xdg/ncspcpp/config.toml). No secrets here.
+          programs.ncspcpp.settings.client_id = "your-client-id";
+        }
+      ];
+    };
+  };
+}
+```
+
+Flakes only see git-tracked files: `git add` new files before `nix build .`.
+
+## Keys
+
+`?` shows this in the client.
+
+| Keys | Action |
+|---|---|
+| `1` / `2` / `3` | queue / library / search |
+| `/`, `Tab` | search; cycle songs/albums/artists/playlists |
+| `j` `k` `g` `G` `PgUp` `PgDn` | move |
+| `Enter` / `l`, `h` / `Backspace` | open or play / back |
+| `P` | play whole album, playlist or artist |
+| `p` `s` `>` `<` | pause, stop, next, previous |
+| `f` `b`, click the bar | seek ±10 s |
+| `+` `-` `z` `r` | volume, shuffle, repeat (off / context / track) |
+| `Space` | add song to the queue |
+| `L` | like / save / follow |
+| `d` | remove: unlike, unsave, unfollow, delete playlist, remove track from playlist |
+| `a` | add song to a playlist (or create one) |
+| `n` `R` `J` `K` | new playlist, rename, move track down/up |
+| `u` | refresh |
+
+## Caveats
+
+- The Spotify February 2026 API changes are applied (`/playlists/{id}/items`, `POST /me/playlists`, `/me/library`). Development Mode apps are limited (Premium owner, 5 users, search returns 10 per page).
+- Not tested against live Spotify or a real Soloist; the request shapes come from the docs. `/me/library` sends the URIs in both the query and the body because the docs do not say which, and playlist reordering reuses the old `range_start` / `insert_before` body.
+- Soloist's WebSocket API has no authentication. Keep it bound to `127.0.0.1`. Its API key is passed on its command line when `autostart` is on, so it is visible in `ps` to other local users.
+- Context play (album/playlist from a chosen track) goes through the Web API on the Soloist device. If that fails, ncspcpp falls back to playing the single track over WebSocket.

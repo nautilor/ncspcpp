@@ -1,0 +1,146 @@
+mod api;
+mod app;
+mod auth;
+mod config;
+mod model;
+mod player;
+mod ui;
+
+use anyhow::{Context, Result};
+use app::{App, Msg};
+use crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEventKind};
+use crossterm::execute;
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
+use futures_util::StreamExt;
+use ratatui::backend::CrosstermBackend;
+use ratatui::Terminal;
+use std::sync::Arc;
+use std::time::Duration;
+
+const USAGE: &str = "ncspcpp - ncmpcpp-style Spotify client (playback via Spotify Soloist)
+
+USAGE:
+    ncspcpp            start the client
+    ncspcpp login      (re)authorize with Spotify
+    ncspcpp --help     this text
+
+Config: ~/.config/ncspcpp/config.toml (see README). Press ? inside the client for key bindings.";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let arg = std::env::args().nth(1);
+    match arg.as_deref() {
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Some("-V" | "--version") => {
+            println!("ncspcpp {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let cfg = config::Config::load()?;
+    let http = reqwest::Client::builder().user_agent("ncspcpp").build()?;
+    let auth = Arc::new(auth::Auth::new(cfg.client_id.clone(), cfg.redirect_port, http.clone())?);
+    if arg.as_deref() == Some("login") || !auth.has_token().await {
+        auth.login().await?;
+        if arg.as_deref() == Some("login") {
+            return Ok(());
+        }
+    }
+    let api = Arc::new(api::Api::new(http, auth));
+
+    // Optionally run Soloist ourselves; killed when `_soloist` drops.
+    let mut soloist = if cfg.soloist.autostart { Some(start_soloist(&cfg.soloist)?) } else { None };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Msg>();
+    let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
+    player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
+    let mut app = App::new(api, tx, ws_tx, cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
+
+    // Restore the terminal even on panic.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = restore();
+        hook(info);
+    }));
+
+    enable_raw_mode()?;
+    let mut out = std::io::stdout();
+    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
+
+    let result = run(&mut terminal, &mut app, &mut rx, &mut soloist).await;
+    restore()?;
+    result
+}
+
+fn restore() -> Result<()> {
+    disable_raw_mode()?;
+    execute!(std::io::stdout(), LeaveAlternateScreen, DisableMouseCapture)?;
+    Ok(())
+}
+
+async fn run(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    app: &mut App,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>,
+    soloist: &mut Option<tokio::process::Child>,
+) -> Result<()> {
+    let mut events = EventStream::new();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+        tokio::select! {
+            ev = events.next() => match ev {
+                Some(Ok(Event::Key(k))) if k.kind != KeyEventKind::Release => app.on_key(k),
+                Some(Ok(Event::Mouse(m))) => app.on_mouse(m),
+                Some(Err(e)) => return Err(e.into()),
+                None => break,
+                _ => {}
+            },
+            Some(m) = rx.recv() => app.on_msg(m),
+            _ = tick.tick() => {
+                app.expire_status();
+                if let Some(child) = soloist.as_mut() {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        *soloist = None;
+                        app.on_msg(Msg::Err(format!(
+                            "Soloist exited ({status}); see {}",
+                            config::data_dir().map(|d| d.join("soloist.log").display().to_string()).unwrap_or_default()
+                        )));
+                    }
+                }
+            }
+        }
+        if app.quit {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn start_soloist(c: &config::SoloistConfig) -> Result<tokio::process::Child> {
+    let key = if !c.api_key_file.is_empty() {
+        let path = config::expand_tilde(&c.api_key_file);
+        std::fs::read_to_string(&path)
+            .with_context(|| format!("reading soloist api_key_file {}", path.display()))?
+            .trim()
+            .to_string()
+    } else {
+        std::env::var("SOLOIST_API_KEY").context("autostart needs soloist.api_key_file or $SOLOIST_API_KEY")?
+    };
+    let log_path = config::data_dir()?.join("soloist.log");
+    let log = std::fs::File::create(&log_path).with_context(|| format!("creating {}", log_path.display()))?;
+    tokio::process::Command::new(config::expand_tilde(&c.binary))
+        .args(["--device-name", &c.device_name, "--api-key", &key, "--ws", &c.ws_addr, "--verbose"])
+        .envs(&c.env)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("starting {}", c.binary))
+}
