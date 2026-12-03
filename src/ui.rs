@@ -338,6 +338,7 @@ mod tests {
             info: String::new(),
             owned: false,
             menu: None,
+            art: String::new(),
         }
     }
 

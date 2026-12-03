@@ -84,6 +84,17 @@ pub enum Status {
     Buffering,
 }
 
+/// Commands that put Soloist into a repeat mode (order matters: clear the other mode first).
+pub fn repeat_cmds(r: Repeat) -> Vec<Value> {
+    let ctx = |on: bool| cmd_with("set_repeat_context", json!({"enabled": on}));
+    let track = |on: bool| cmd_with("set_repeat_track", json!({"enabled": on}));
+    match r {
+        Repeat::Off => vec![track(false), ctx(false)],
+        Repeat::Context => vec![track(false), ctx(true)],
+        Repeat::Track => vec![ctx(false), track(true)],
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Repeat {
     Off,
@@ -91,6 +102,7 @@ pub enum Repeat {
     Track,
 }
 
+#[derive(Clone)]
 pub struct PlayerState {
     pub connected: bool,
     pub logged_in: bool,
@@ -290,7 +302,19 @@ pub fn parse_entity(e: &Value) -> Option<Entry> {
         Some("playlist") => Kind::Playlist,
         _ => Kind::Track,
     };
-    Some(Entry { kind, uri, id: String::new(), name, artist, album, duration_ms, info: String::new(), owned: false, menu: None })
+    let art = e
+        .pointer("/decorations/visual_identity/cover")
+        .and_then(Value::as_array)
+        .and_then(|c| {
+            ["large", "default", "xlarge", "small"]
+                .iter()
+                .find_map(|size| c.iter().find(|x| x.get("size").and_then(Value::as_str) == Some(size)))
+                .or_else(|| c.first())
+        })
+        .and_then(|c| c.get("url").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    Some(Entry { kind, uri, id: String::new(), name, artist, album, duration_ms, info: String::new(), owned: false, menu: None, art })
 }
 
 #[cfg(test)]

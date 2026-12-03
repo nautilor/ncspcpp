@@ -58,6 +58,21 @@ NixOS:
 
 Flakes only see git-tracked files: `git add` new files before `nix build .`.
 
+## playerctl / media keys
+
+ncspcpp registers `org.mpris.MediaPlayer2.ncspcpp` on the session D-Bus (disable with `mpris = false`), so these work while it runs:
+
+```sh
+playerctl -p ncspcpp play-pause | next | previous | stop
+playerctl -p ncspcpp position 30        # seek to 30 s;  position 10+ / 10-  is relative
+playerctl -p ncspcpp volume 0.5
+playerctl -p ncspcpp shuffle toggle
+playerctl -p ncspcpp loop Track         # None | Track | Playlist
+playerctl -p ncspcpp metadata --format '{{artist}} - {{title}}'
+```
+
+Desktop media keys, `waybar`/`polybar` modules and notification daemons see it too.
+
 ## Keys
 
 `?` shows this in the client.
@@ -78,6 +93,12 @@ Flakes only see git-tracked files: `git add` new files before `nix build .`.
 | `a` | add song to a playlist (or create one) |
 | `n` `R` `J` `K` | new playlist, rename, move track down/up |
 | `u` | refresh |
+
+## NixOS troubleshooting
+
+- **Device never shows in the Spotify app:** the firewall blocks mDNS (UDP 5353) or Soloist's random ZeroConf TCP port. Open them on your LAN interface, e.g. `networking.firewall.interfaces.wlp1s0 = { allowedUDPPorts = [ 5353 ]; allowedTCPPortRanges = [ { from = 1024; to = 65535; } ]; };`.
+- **Track "plays" but there is no sound / stays paused, log says `PipeWire not available: libpipewire-0.3.so.0`:** Soloist is a generic binary and cannot find PipeWire. Add `programs.nix-ld.libraries = [ pkgs.pipewire ];`, or as a quick test set `LD_LIBRARY_PATH` under `[soloist.env]` in the config. If the log also says `client.conf not found`, set `PIPEWIRE_CONFIG_DIR` to `<pipewire>/share/pipewire` the same way.
+- Soloist's output goes to `~/.local/share/ncspcpp/soloist.log` (autostart). `NCSPCPP_DEBUG=1 ncspcpp` logs WebSocket and API traffic to `~/.local/share/ncspcpp/debug.log`.
 
 ## Caveats
 

@@ -63,6 +63,8 @@ pub struct Entry {
     /// Playlists: true when the current user may modify it.
     pub owned: bool,
     pub menu: Option<Source>,
+    /// Cover art URL (only known for items reported by Soloist).
+    pub art: String,
 }
 
 impl Entry {
@@ -78,6 +80,7 @@ impl Entry {
             info: String::new(),
             owned: false,
             menu: None,
+            art: String::new(),
         }
     }
 

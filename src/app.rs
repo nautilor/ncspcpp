@@ -2,7 +2,7 @@
 
 use crate::api::{Api, PlayReq};
 use crate::model::*;
-use crate::player::{cmd, cmd_with, PlayerState, Repeat, Status};
+use crate::player::{cmd, cmd_with, repeat_cmds, PlayerState, Repeat, Status};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -70,6 +70,7 @@ pub struct App {
     ws: UnboundedSender<Value>,
     next_req: u64,
     resume_at: Option<Instant>,
+    snapshots: Option<tokio::sync::watch::Sender<PlayerState>>,
 }
 
 impl App {
@@ -94,10 +95,23 @@ impl App {
             ws,
             next_req: 1,
             resume_at: None,
+            snapshots: None,
         }
     }
 
     // ---------- helpers ----------
+
+    /// Share player state with the MPRIS service.
+    pub fn set_snapshots(&mut self, tx: tokio::sync::watch::Sender<PlayerState>) {
+        self.snapshots = Some(tx);
+        self.publish();
+    }
+
+    fn publish(&self) {
+        if let Some(tx) = &self.snapshots {
+            tx.send_replace(self.player.clone());
+        }
+    }
 
     pub fn cur(&mut self) -> &mut Frame {
         match self.screen {
@@ -238,6 +252,7 @@ impl App {
                 if self.player.apply(&v) {
                     self.rebuild_queue();
                 }
+                self.publish();
                 if v.get("type").and_then(Value::as_str) == Some("auth_state")
                     && !self.player.logged_in
                 {
@@ -249,6 +264,7 @@ impl App {
                 if !c {
                     self.player.status = Status::Idle;
                 }
+                self.publish();
             }
             Msg::Page { req, append, res } => self.on_page(req, append, res),
             Msg::Info(s) => self.info(s),
@@ -391,20 +407,16 @@ impl App {
     }
 
     fn cycle_repeat(&mut self) {
-        let (track, ctx, next) = match self.player.repeat {
-            Repeat::Off => (false, true, Repeat::Context),
-            Repeat::Context => (true, false, Repeat::Track),
-            Repeat::Track => (false, false, Repeat::Off),
+        let next = match self.player.repeat {
+            Repeat::Off => Repeat::Context,
+            Repeat::Context => Repeat::Track,
+            Repeat::Track => Repeat::Off,
         };
-        // Order matters (see Soloist docs): clear the other mode first.
-        if track {
-            self.send(cmd_with("set_repeat_context", json!({"enabled": false})));
-            self.send(cmd_with("set_repeat_track", json!({"enabled": true})));
-        } else {
-            self.send(cmd_with("set_repeat_track", json!({"enabled": false})));
-            self.send(cmd_with("set_repeat_context", json!({"enabled": ctx})));
+        for c in repeat_cmds(next) {
+            self.send(c);
         }
         self.player.repeat = next;
+        self.publish();
     }
 
     // ---------- library / playlist management ----------
@@ -594,6 +606,7 @@ impl App {
                 let on = !self.player.shuffle;
                 self.player.shuffle = on;
                 self.send(cmd_with("set_shuffle", json!({"enabled": on})));
+                self.publish();
             }
             KeyCode::Char('r') => self.cycle_repeat(),
             KeyCode::Char(' ') => {

@@ -3,6 +3,7 @@ mod app;
 mod auth;
 mod config;
 mod model;
+mod mpris;
 mod player;
 mod ui;
 
@@ -58,7 +59,17 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Msg>();
     let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
     player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
-    let mut app = App::new(api, tx, ws_tx, cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
+    let mut app = App::new(api, tx.clone(), ws_tx.clone(), cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
+    if cfg.mpris {
+        let (snap_tx, snap_rx) = tokio::sync::watch::channel(player::PlayerState::new(cfg.soloist.device_name.clone()));
+        app.set_snapshots(snap_tx);
+        let err_tx = tx.clone();
+        tokio::spawn(async move {
+            if let Err(e) = mpris::run(snap_rx, ws_tx).await {
+                let _ = err_tx.send(Msg::Err(format!("MPRIS disabled: {e}")));
+            }
+        });
+    }
 
     // Restore the terminal even on panic.
     let hook = std::panic::take_hook();

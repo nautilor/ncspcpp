@@ -9,6 +9,8 @@ pub struct Config {
     pub client_id: String,
     /// Loopback port for the OAuth callback. Register http://127.0.0.1:<port>/callback in the app.
     pub redirect_port: u16,
+    /// Expose an MPRIS D-Bus service so `playerctl` and media keys work.
+    pub mpris: bool,
     pub soloist: SoloistConfig,
 }
 
@@ -29,7 +31,7 @@ pub struct SoloistConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { client_id: String::new(), redirect_port: 8898, soloist: SoloistConfig::default() }
+        Config { client_id: String::new(), redirect_port: 8898, mpris: true, soloist: SoloistConfig::default() }
     }
 }
 
@@ -52,6 +54,8 @@ const TEMPLATE: &str = r#"# ncspcpp configuration
 # Add this Redirect URI to the app: http://127.0.0.1:8898/callback
 client_id = ""
 redirect_port = 8898
+# Expose an MPRIS D-Bus service (playerctl, media keys, desktop widgets).
+mpris = true
 
 [soloist]
 # Address of Soloist's WebSocket API: soloist --device-name ncspcpp --api-key KEY --ws 127.0.0.1:9090
