@@ -7,6 +7,86 @@ An ncmpcpp-style terminal Spotify client written in Rust.
 
 Soloist only plays audio and controls playback. It has no catalogue or playlist API, which is why the Web API is needed too.
 
+<img src="assets/screenshots/queue.png" alt="Queue view with cover art">
+
+## Features
+
+- **ncmpcpp-style UI:** two-line status header, centered screen title, list, clickable progress bar.
+- **Queue** with cover art (kitty graphics protocol, half-block fallback).
+- **Library:** liked songs, albums, playlists and artists, with like / save / follow.
+- **Search** for songs, albums, artists and playlists.
+- **Playlist editing:** create, rename, delete, add and remove songs, reorder.
+- **Find** in the current list.
+- **Music visualizer:** spectrum or waveform.
+- **MPRIS:** `playerctl`, media keys and status bars work.
+- **Nerd Font icons**, with a plain fallback.
+- **Soloist management:** optional autostart and expiry notifications.
+
+## Screenshots
+
+| Library | Search prompt |
+|---|---|
+| <img src="assets/screenshots/library.png" alt="Library"> | <img src="assets/screenshots/search.png" alt="Search prompt"> |
+
+| Search results | Queue |
+|---|---|
+| <img src="assets/screenshots/search_results.png" alt="Search results"> | <img src="assets/screenshots/queue.png" alt="Queue"> |
+
+| Visualizer: spectrum | Visualizer: wave |
+|---|---|
+| <img src="assets/screenshots/spectrum.png" alt="Visualizer: spectrum"> | <img src="assets/screenshots/wave.png" alt="Visualizer: wave"> |
+
+## Installation
+
+### Requirements
+
+- Linux
+- Spotify Premium
+- [Spotify Soloist](https://developer.spotify.com/documentation/soloist/tutorials/getting-started) and your own Spotify app (see [Setup](#setup))
+- `parec` for the visualizer (PipeWire's PulseAudio layer or PulseAudio)
+- Optional: a [Nerd Font](https://www.nerdfonts.com/) (v3+)
+
+### With Nix
+
+From a clone of this repository:
+
+```sh
+nix run .                    # build and run
+nix profile install .        # install into your user profile
+nix develop                  # dev shell; builds target/release/ncspcpp and puts it on PATH
+```
+
+Flakes only see git-tracked files: `git add` new files before `nix build .`.
+
+### NixOS module
+
+```nix
+{
+  inputs.ncspcpp.url = "path:/home/edoardo/Sources/PERSONAL/ncspcpp"; # or a git URL
+
+  outputs = { nixpkgs, ncspcpp, ... }: {
+    nixosConfigurations.host = nixpkgs.lib.nixosSystem {
+      modules = [
+        ncspcpp.nixosModules.default
+        {
+          programs.ncspcpp.enable = true;
+          # Optional system-wide defaults (/etc/xdg/ncspcpp/config.toml). No secrets here.
+          programs.ncspcpp.settings.client_id = "your-client-id";
+        }
+      ];
+    };
+  };
+}
+```
+
+### With Cargo
+
+With a Rust toolchain installed, from a clone of this repository:
+
+```sh
+cargo install --path .       # installs to ~/.cargo/bin/ncspcpp
+```
+
 ## Setup
 
 1. **Spotify app.** Create one at <https://developer.spotify.com/dashboard>. Add the redirect URI `http://127.0.0.1:8898/callback`. Copy the Client ID.
@@ -28,35 +108,54 @@ Soloist only plays audio and controls playback. It has no catalogue or playlist 
 4. **Pair once.** With Soloist running, open the Spotify app on the same network and select the `ncspcpp` device. Soloist stores the session.
 5. **Log in.** The first `ncspcpp` run opens a browser for authorization. `ncspcpp login` redoes it.
 
-## Build and install
+## Keybinds
 
-```sh
-nix develop              # builds the client; target/release/ncspcpp is put on PATH
-nix run .                # build and run from the flake
-```
+`?` or `F1` shows the help inside the client.
 
-NixOS:
+### Views and search
 
-```nix
-{
-  inputs.ncspcpp.url = "path:/home/edoardo/Sources/PERSONAL/ncspcpp"; # or a git URL
+| Keys | Action |
+|---|---|
+| `1` / `2` / `3` / `4` | queue / library / search / visualizer |
+| `v` | switch spectrum / wave (in the visualizer) |
+| `/` | search Spotify |
+| `Tab` / `Shift+Tab` | next / previous search type (songs, albums, artists, playlists) |
+| `F`, `]`, `[` | find in the current list; next / previous match |
 
-  outputs = { nixpkgs, ncspcpp, ... }: {
-    nixosConfigurations.host = nixpkgs.lib.nixosSystem {
-      modules = [
-        ncspcpp.nixosModules.default
-        {
-          programs.ncspcpp.enable = true;
-          # Optional system-wide defaults (/etc/xdg/ncspcpp/config.toml). No secrets here.
-          programs.ncspcpp.settings.client_id = "your-client-id";
-        }
-      ];
-    };
-  };
-}
-```
+### Movement
 
-Flakes only see git-tracked files: `git add` new files before `nix build .`.
+| Keys | Action |
+|---|---|
+| `j` `k` / `↓` `↑`, mouse wheel | move down / up |
+| `g` `G` / `Home` `End` | top / bottom |
+| `PgUp` `PgDn` / `Ctrl+u` `Ctrl+d` | page up / down |
+| `Enter` | open, or play song in its album / playlist |
+| `l` / `→` | open |
+| `h` / `←` / `Backspace` | back |
+
+### Playback
+
+| Keys | Action |
+|---|---|
+| `P` | play whole album, playlist or artist |
+| `p` / `s` | pause or resume / stop |
+| `>` / `<` | next / previous |
+| `f` / `b`, click the progress bar | seek forward / back 10 s, or to the clicked point |
+| `+` / `-` | volume up / down |
+| `z` / `r` | shuffle / repeat (off, context, track) |
+| `Space` | add song to the queue |
+
+### Library and playlists
+
+| Keys | Action |
+|---|---|
+| `L` | like / save / follow |
+| `d` | remove: unlike, unsave, unfollow, delete playlist, remove track from playlist |
+| `a` | add song to a playlist (or create one) |
+| `n` / `R` | new / rename playlist |
+| `J` / `K` | move track down / up |
+| `u` | refresh |
+| `q` / `Ctrl+c` | quit |
 
 ## playerctl / media keys
 
@@ -85,28 +184,6 @@ All views share ncmpcpp's alternative UI layout: a two-line status header (time,
 
 Key `4` shows a music visualizer: spectrum bars, or a waveform with `v`. Soloist has no audio tap, so it listens to your system output through `parec` (PipeWire's PulseAudio layer or PulseAudio) on `@DEFAULT_MONITOR@`, which means it reacts to anything you play. Capture only runs while the visualizer is open. Change the source with `visualizer_source` (see `pactl list short sources`).
 
-## Keys
-
-`?` shows this in the client.
-
-| Keys | Action |
-|---|---|
-| `1` / `2` / `3` | queue / library / search |
-| `/`, `Tab` | search Spotify; cycle songs/albums/artists/playlists |
-| `F`, `]`, `[` | find in the current list (e.g. one of your playlists); next / previous match |
-| `j` `k` `g` `G` `PgUp` `PgDn` | move |
-| `Enter` / `l`, `h` / `Backspace` | open or play / back |
-| `P` | play whole album, playlist or artist |
-| `p` `s` `>` `<` | pause, stop, next, previous |
-| `f` `b`, click the bar | seek ±10 s |
-| `+` `-` `z` `r` | volume, shuffle, repeat (off / context / track) |
-| `Space` | add song to the queue |
-| `L` | like / save / follow |
-| `d` | remove: unlike, unsave, unfollow, delete playlist, remove track from playlist |
-| `a` | add song to a playlist (or create one) |
-| `n` `R` `J` `K` | new playlist, rename, move track down/up |
-| `u` | refresh |
-
 ## Soloist expiry reminder
 
 Soloist builds stop working 90 days after their build date (exit code 10). To get a desktop notification before that, and again once it has happened:
@@ -129,6 +206,6 @@ ncspcpp runs `<binary> --version` at startup and every 6 hours to read the build
 
 - **Playlists you do not own are play-only.** Since the February 2026 API change, Spotify's Web API returns `403` for the tracks of playlists you merely follow (including Spotify's own). Enter or `P` on such a playlist plays it, but ncspcpp cannot list or copy its tracks. Only apps in Spotify's Extended Quota Mode are exempt.
 - The Spotify February 2026 API changes are applied (`/playlists/{id}/items`, `POST /me/playlists`, `/me/library`). Development Mode apps are limited (Premium owner, 5 users, search returns 10 per page).
-- Not tested against live Spotify or a real Soloist; the request shapes come from the docs. `/me/library` sends the URIs in both the query and the body because the docs do not say which, and playlist reordering reuses the old `range_start` / `insert_before` body.
+- `/me/library` sends the URIs in both the query and the body because the docs do not say which, and playlist reordering reuses the old `range_start` / `insert_before` body.
 - Soloist's WebSocket API has no authentication. Keep it bound to `127.0.0.1`. Its API key is passed on its command line when `autostart` is on, so it is visible in `ps` to other local users.
 - Context play (album/playlist from a chosen track) goes through the Web API on the Soloist device. If that fails, ncspcpp falls back to playing the single track over WebSocket.
