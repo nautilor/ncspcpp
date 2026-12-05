@@ -13,6 +13,9 @@ pub struct Config {
     pub mpris: bool,
     /// Use Nerd Font glyphs (needs a patched font in the terminal); false = plain ASCII/Unicode.
     pub nerd_fonts: bool,
+    /// Cover art in the queue view: "auto" (kitty protocol if the terminal supports it, else
+    /// half-blocks), "kitty", or "blocks".
+    pub cover_art: String,
     pub soloist: SoloistConfig,
 }
 
@@ -37,7 +40,7 @@ pub struct SoloistConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { client_id: String::new(), redirect_port: 8898, mpris: true, nerd_fonts: true, soloist: SoloistConfig::default() }
+        Config { client_id: String::new(), redirect_port: 8898, mpris: true, nerd_fonts: true, cover_art: "auto".into(), soloist: SoloistConfig::default() }
     }
 }
 
@@ -66,6 +69,9 @@ redirect_port = 8898
 mpris = true
 # Nerd Font icons (set false if your terminal font is not a Nerd Font).
 nerd_fonts = true
+# Cover art in the queue view: "auto" (kitty graphics protocol when supported, else half-blocks),
+# "kitty" (force protocol) or "blocks" (always half-blocks).
+cover_art = "auto"
 
 [soloist]
 # Address of Soloist's WebSocket API: soloist --device-name ncspcpp --api-key KEY --ws 127.0.0.1:9090

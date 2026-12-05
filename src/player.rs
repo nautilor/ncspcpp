@@ -285,11 +285,19 @@ pub fn parse_entity(e: &Value) -> Option<Entry> {
     if uri.is_empty() && name.is_empty() {
         return None;
     }
-    let artist = e
-        .pointer("/decorations/creators")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(name_of).collect::<Vec<_>>().join(", "))
-        .unwrap_or_default();
+    let names = |ptr: &str| {
+        e.pointer(ptr)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|c| name_of(c).or_else(|| c.get("name").and_then(Value::as_str))).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default()
+    };
+    let mut artist = names("/decorations/creators");
+    if artist.is_empty() {
+        artist = names("/decorations/parent/entity/decorations/creators");
+    }
+    if artist.is_empty() {
+        artist = names("/artists");
+    }
     let album = e
         .pointer("/decorations/parent/entity")
         .and_then(name_of)

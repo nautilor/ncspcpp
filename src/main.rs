@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod auth;
 mod config;
+mod kitty;
 mod model;
 mod mpris;
 mod notify;
@@ -62,6 +63,11 @@ async fn main() -> Result<()> {
     player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
     let mut app = App::new(api, tx.clone(), ws_tx.clone(), cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
     app.nerd = cfg.nerd_fonts;
+    app.kitty = match cfg.cover_art.as_str() {
+        "kitty" => true,
+        "blocks" => false,
+        _ => kitty::detect(),
+    };
     if cfg.soloist.notify_expiry {
         tokio::spawn(notify::watch(cfg.soloist.binary.clone(), cfg.soloist.notify_days, tx.clone()));
     }
@@ -107,8 +113,25 @@ async fn run(
 ) -> Result<()> {
     let mut events = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut kitty = kitty::Kitty::default();
+    let mut last_size = None;
     loop {
+        if let Ok(ws) = crossterm::terminal::window_size() {
+            if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 {
+                app.cell_ratio = (ws.height as f32 / ws.rows as f32) / (ws.width as f32 / ws.columns as f32);
+            }
+        }
         terminal.draw(|f| ui::draw(f, app))?;
+        if app.kitty {
+            // a resize makes ratatui clear the screen, which also wipes the image
+            let size = terminal.size()?;
+            if last_size != Some(size) {
+                kitty.reset();
+                last_size = Some(size);
+            }
+            let slot = if matches!(app.modal, app::Modal::None) { app.art_slot } else { None };
+            kitty.sync(&app.art, slot, terminal.backend_mut())?;
+        }
         tokio::select! {
             ev = events.next() => match ev {
                 Some(Ok(Event::Key(k))) if k.kind != KeyEventKind::Release => app.on_key(k),

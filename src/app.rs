@@ -22,6 +22,8 @@ pub enum Msg {
     Reload,
     Liked(Vec<(String, bool)>),
     Playlists(Vec<Entry>),
+    Art { url: String, img: Option<image::RgbImage> },
+    Meta(Entry),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +53,14 @@ pub enum Modal {
     Help,
 }
 
+/// Cover art state. `scaled` caches the image resized to (cols, rows * 2) pixels.
+#[derive(Default)]
+pub struct Art {
+    pub url: String,
+    pub img: Option<image::RgbImage>,
+    pub scaled: Option<((u16, u16), image::RgbImage)>,
+}
+
 pub struct App {
     pub screen: Screen,
     pub browse: Vec<Frame>,
@@ -67,6 +77,17 @@ pub struct App {
     pub body_height: usize,
     pub quit: bool,
     pub nerd: bool,
+    /// Cover of the current track: url, decoded image, cached half-block scaling.
+    pub art: Art,
+    /// Full track details (artist, album) for playing items Soloist reports without them.
+    meta: std::collections::HashMap<String, Entry>,
+    meta_asked: HashSet<String>,
+    /// Where the kitty-protocol cover should be drawn this frame (set by the UI).
+    pub art_slot: Option<Rect>,
+    /// Draw covers with the kitty graphics protocol instead of half-blocks.
+    pub kitty: bool,
+    /// Terminal cell height / width in pixels.
+    pub cell_ratio: f32,
     api: Arc<Api>,
     tx: UnboundedSender<Msg>,
     ws: UnboundedSender<Value>,
@@ -96,6 +117,12 @@ impl App {
             body_height: 20,
             quit: false,
             nerd: true,
+            art: Art::default(),
+            meta: Default::default(),
+            meta_asked: HashSet::new(),
+            art_slot: None,
+            kitty: false,
+            cell_ratio: 2.0,
             api,
             tx,
             ws,
@@ -262,12 +289,65 @@ impl App {
         self.queue.clamp();
     }
 
+    /// Soloist sometimes reports the playing item without artist / album: complete it from the Web API.
+    fn fill_item(&mut self) {
+        let Some(item) = &mut self.player.item else { return };
+        if item.kind != Kind::Track || !(item.artist.is_empty() || item.album.is_empty()) {
+            return;
+        }
+        if let Some(m) = self.meta.get(&item.uri) {
+            if item.artist.is_empty() {
+                item.artist = m.artist.clone();
+            }
+            if item.album.is_empty() {
+                item.album = m.album.clone();
+            }
+            return;
+        }
+        let uri = item.uri.clone();
+        let Some(id) = uri.strip_prefix("spotify:track:").map(str::to_string) else { return };
+        if !self.meta_asked.insert(uri) {
+            return;
+        }
+        let api = self.api.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            if let Ok(e) = api.track(&id).await {
+                let _ = tx.send(Msg::Meta(e));
+            }
+        });
+    }
+
+    /// Fetch the cover of the current track when it changes.
+    fn sync_art(&mut self) {
+        self.fill_item();
+        let url = self.player.item.as_ref().map(|i| i.art.clone()).unwrap_or_default();
+        if url == self.art.url {
+            return;
+        }
+        self.art = Art { url: url.clone(), ..Art::default() };
+        if url.is_empty() {
+            return;
+        }
+        let http = self.api.http();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let img = async {
+                let bytes = http.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
+                image::load_from_memory(&bytes).ok().map(|i| i.thumbnail(512, 512).to_rgb8())
+            }
+            .await;
+            let _ = tx.send(Msg::Art { url, img });
+        });
+    }
+
     pub fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Player(v) => {
                 if self.player.apply(&v) {
                     self.rebuild_queue();
                 }
+                self.sync_art();
                 self.publish();
                 if v.get("type").and_then(Value::as_str) == Some("auth_state")
                     && !self.player.logged_in
@@ -291,6 +371,17 @@ impl App {
                     if on {
                         self.liked.insert(u);
                     }
+                }
+            }
+            Msg::Meta(e) => {
+                self.meta.insert(e.uri.clone(), e);
+                self.fill_item();
+                self.publish();
+            }
+            Msg::Art { url, img } => {
+                if url == self.art.url {
+                    self.art.img = img;
+                    self.art.scaled = None;
                 }
             }
             Msg::Playlists(items) => {

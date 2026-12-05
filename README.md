@@ -75,7 +75,11 @@ Desktop media keys, `waybar`/`polybar` modules and notification daemons see it t
 
 ## Nerd Font icons
 
-The UI uses [Nerd Font](https://www.nerdfonts.com/) glyphs (play/pause, volume level, shuffle/repeat, heart for liked songs, album/artist/playlist icons, a thin progress line). Your terminal needs a Nerd Font (v3+). Without one, set `nerd_fonts = false` for the plain ASCII look.
+List rows use [Nerd Font](https://www.nerdfonts.com/) glyphs (heart for liked songs, album/artist/playlist icons). Your terminal needs a Nerd Font (v3+). Without one, set `nerd_fonts = false` for the plain ASCII look.
+
+## Queue view and cover art
+
+All views share ncmpcpp's alternative UI layout: a two-line status header (time, state, title, artist - album, volume, flags), a centered screen title between rules, the list, and a progress bar on the bottom row. The queue (`1`) adds cover art and artist / title / album columns. The cover is drawn with the kitty graphics protocol on kitty, ghostty and WezTerm, and with half-block characters elsewhere (and inside tmux). Force it with `cover_art = "kitty"` or `"blocks"` in the config.
 
 ## Keys
 

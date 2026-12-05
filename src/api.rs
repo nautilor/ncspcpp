@@ -36,6 +36,16 @@ impl Api {
         Api { http, auth, me: OnceCell::new(), device: Mutex::new(None) }
     }
 
+    pub fn http(&self) -> reqwest::Client {
+        self.http.clone()
+    }
+
+    /// Single track details (used to complete items Soloist reports without artist / album).
+    pub async fn track(&self, id: &str) -> Result<Entry> {
+        let v = self.call(Method::GET, &format!("/tracks/{id}"), &[], None).await?;
+        crate::model::parse_track(&v, "").ok_or_else(|| anyhow::anyhow!("not a track"))
+    }
+
     pub async fn call(&self, method: Method, path: &str, query: &[(&str, String)], body: Option<Value>) -> Result<Value> {
         let url = if path.starts_with("http") { path.to_string() } else { format!("{BASE}{path}") };
         let method_name = method.to_string();

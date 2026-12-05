@@ -23,6 +23,7 @@ toml = "0.8"
 unicode-width = "0.2"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 url = "2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 lto = true

@@ -12,79 +12,18 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const ACCENT: Color = Color::Green;
 
-/// Glyph set: Nerd Font (Material Design icons) or plain fallback.
+/// Glyph set for list rows: Nerd Font (Material Design icons) or plain fallback.
 struct Icons {
-    playing: &'static str,
-    paused: &'static str,
-    stopped: &'static str,
-    buffering: &'static str,
     liked: &'static str,
     not_liked: &'static str,
     album: &'static str,
     artist: &'static str,
     playlist: &'static str,
-    queue: &'static str,
-    library: &'static str,
-    search: &'static str,
-    shuffle_on: &'static str,
-    shuffle_off: &'static str,
-    repeat_off: &'static str,
-    repeat_ctx: &'static str,
-    repeat_track: &'static str,
-    vol: [&'static str; 4], // muted, low, medium, high
 }
 
-const NERD: Icons = Icons {
-    playing: "\u{f040a}",
-    paused: "\u{f03e4}",
-    stopped: "\u{f04db}",
-    buffering: "\u{f051f}",
-    liked: "\u{f02d1}",
-    not_liked: " ",
-    album: "\u{f0025}",
-    artist: "\u{f0803}",
-    playlist: "\u{f0cb8}",
-    queue: "\u{f0410}",
-    library: "\u{f024b}",
-    search: "\u{f0349}",
-    shuffle_on: "\u{f049d}",
-    shuffle_off: "\u{f049e}",
-    repeat_off: "\u{f0457}",
-    repeat_ctx: "\u{f0456}",
-    repeat_track: "\u{f0458}",
-    vol: ["\u{f0581}", "\u{f057f}", "\u{f0580}", "\u{f057e}"],
-};
+const NERD: Icons = Icons { liked: "\u{f02d1}", not_liked: " ", album: "\u{f0025}", artist: "\u{f0803}", playlist: "\u{f0cb8}" };
 
-const PLAIN: Icons = Icons {
-    playing: "[playing]",
-    paused: "[paused]",
-    stopped: "[stopped]",
-    buffering: "[buffering]",
-    liked: "\u{2665}",
-    not_liked: " ",
-    album: "[Album]",
-    artist: "[Artist]",
-    playlist: "[Playlist]",
-    queue: "",
-    library: "",
-    search: "",
-    shuffle_on: "z",
-    shuffle_off: "-",
-    repeat_off: "-",
-    repeat_ctx: "r",
-    repeat_track: "1",
-    vol: ["", "", "", ""],
-};
-
-impl Icons {
-    fn shuffle_on_off(&self, on: bool) -> &'static str {
-        if on {
-            self.shuffle_on
-        } else {
-            self.shuffle_off
-        }
-    }
-}
+const PLAIN: Icons = Icons { liked: "\u{2665}", not_liked: " ", album: "[Album]", artist: "[Artist]", playlist: "[Playlist]" };
 
 fn icons(app: &App) -> &'static Icons {
     if app.nerd {
@@ -119,49 +58,9 @@ fn fit(s: &str, w: usize) -> String {
 
 pub fn draw(f: &mut Tui, app: &mut App) {
     let area = f.area();
-    let rows = Layout::vertical([Constraint::Length(2), Constraint::Min(1), Constraint::Length(3)]).split(area);
-    app.body_height = rows[1].height as usize;
-    draw_header(f, app, rows[0]);
-    draw_body(f, app, rows[1]);
-    draw_footer(f, app, rows[2]);
+    app.art_slot = None;
+    draw_screen(f, app, area);
     draw_modal(f, app, area);
-}
-
-fn draw_header(f: &mut Tui, app: &App, area: Rect) {
-    let (name, count) = match app.cur_ref() {
-        Some(fr) => (fr.title.clone(), fr.entries.len()),
-        None => ("Search".to_string(), 0),
-    };
-    let screen = match app.screen {
-        Screen::Queue => "Queue".to_string(),
-        Screen::Browse => format!("Library \u{203a} {name}").replace("Library \u{203a} Library", "Library"),
-        Screen::Search => name,
-    };
-    let ic = icons(app);
-    let glyph = match app.screen {
-        Screen::Queue => ic.queue,
-        Screen::Browse => ic.library,
-        Screen::Search => ic.search,
-    };
-    let screen = if glyph.is_empty() { screen } else { format!("{glyph}  {screen}") };
-    let mut spans = vec![Span::styled(screen, Style::new().add_modifier(Modifier::BOLD))];
-    if app.screen == Screen::Search && app.search.len() <= 1 {
-        spans.push(Span::raw("   "));
-        for k in Kind::SEARCH {
-            let st = if k == app.search_kind { Style::new().fg(ACCENT).add_modifier(Modifier::BOLD) } else { Style::new().fg(Color::DarkGray) };
-            spans.push(Span::styled(format!("[{}] ", k.label()), st));
-        }
-    }
-    let right = format!("Items: {count}");
-    let used: usize = spans.iter().map(|s| s.content.width()).sum();
-    let pad = (area.width as usize).saturating_sub(used + right.len());
-    spans.push(Span::raw(" ".repeat(pad)));
-    spans.push(Span::styled(right, Style::new().fg(Color::DarkGray)));
-    let rule = "─".repeat(area.width as usize);
-    f.render_widget(
-        Paragraph::new(vec![Line::from(spans), Line::styled(rule, Style::new().fg(ACCENT))]),
-        area,
-    );
 }
 
 fn draw_body(f: &mut Tui, app: &mut App, area: Rect) {
@@ -278,109 +177,271 @@ fn draw_body(f: &mut Tui, app: &mut App, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-fn lines_len(l: &Line) -> usize {
-    l.spans.iter().map(|s| s.content.width()).sum()
+/// "1 hour, 45 minutes, 6 seconds" (ncmpcpp style).
+fn long_time(ms: u64) -> String {
+    let s = ms / 1000;
+    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
+    let unit = |n: u64, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    let mut parts = Vec::new();
+    if h > 0 {
+        parts.push(unit(h, "hour"));
+    }
+    if h > 0 || m > 0 {
+        parts.push(unit(m, "minute"));
+    }
+    parts.push(unit(s, "second"));
+    parts.join(", ")
 }
 
-fn draw_footer(f: &mut Tui, app: &mut App, area: Rect) {
-    let rows = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1)]).split(area);
-    let ic = icons(app);
-    let nerd = app.nerd;
-    let p = &app.player;
+const ORANGE: Color = Color::Indexed(208);
 
-    // line 1: now playing + flags
-    let (tag, color) = match p.status {
-        Status::Playing => (ic.playing, Color::Green),
-        Status::Paused => (ic.paused, Color::Yellow),
-        Status::Buffering => (ic.buffering, Color::Yellow),
-        Status::Idle => (ic.stopped, Color::DarkGray),
-    };
-    let title = match &p.item {
-        Some(i) if !i.artist.is_empty() => format!("{} - {}", i.artist, i.name),
-        Some(i) => i.name.clone(),
-        None => String::new(),
-    };
+/// left / centre / right text on one line `w` cells wide.
+fn three<'a>(w: usize, left: Vec<Span<'a>>, centre: Vec<Span<'a>>, right: Vec<Span<'a>>) -> Line<'a> {
+    let width = |v: &[Span]| v.iter().map(|s| s.content.width()).sum::<usize>();
+    let (lw, cw, rw) = (width(&left), width(&centre), width(&right));
+    let cstart = (w.saturating_sub(cw) / 2).max(lw + 1);
+    let rstart = w.saturating_sub(rw).max(cstart + cw + 1);
+    let mut out = left;
+    out.push(Span::raw(" ".repeat(cstart.saturating_sub(lw))));
+    out.extend(centre);
+    out.push(Span::raw(" ".repeat(rstart.saturating_sub(cstart + cw))));
+    out.extend(right);
+    Line::from(out)
+}
+
+/// Shared screen shell, laid out like ncmpcpp's alternative UI: two-line status header,
+/// centered screen title between rules, body, progress bar. The queue body adds cover art, cover art on the left and artist / title / album columns.
+fn draw_screen(f: &mut Tui, app: &mut App, area: Rect) {
     let dim = Style::new().fg(Color::DarkGray);
-    let on = Style::new().fg(ACCENT);
-    let (rep_glyph, rep_on) = match p.repeat {
-        Repeat::Off => (ic.repeat_off, false),
-        Repeat::Context => (ic.repeat_ctx, true),
-        Repeat::Track => (ic.repeat_track, true),
-    };
-    let flag_spans: Vec<Span> = if nerd {
-        let vol = match p.volume {
-            0 => ic.vol[0],
-            1..=33 => ic.vol[1],
-            34..=66 => ic.vol[2],
-            _ => ic.vol[3],
-        };
-        vec![
-            Span::styled(format!("{vol} {:>3}%  ", p.volume), dim),
-            Span::styled(format!("{rep_glyph}  "), if rep_on { on } else { dim }),
-            Span::styled(ic.shuffle_on_off(p.shuffle).to_string(), if p.shuffle { on } else { dim }),
-        ]
-    } else {
-        vec![Span::styled(
-            format!("Vol: {}%  [{}{}]", p.volume, rep_glyph, ic.shuffle_on_off(p.shuffle)),
-            dim,
-        )]
-    };
-    let flags_w: usize = flag_spans.iter().map(|s| s.content.width()).sum();
-    let tag_w = tag.width() + 1;
-    let left_w = (rows[0].width as usize).saturating_sub(flags_w + 1);
-    let mut left_spans = vec![
-        Span::styled(format!("{tag} "), Style::new().fg(color).add_modifier(Modifier::BOLD)),
-        Span::raw(fit(&title, left_w.saturating_sub(tag_w))),
-        Span::raw(" "),
-    ];
-    left_spans.extend(flag_spans);
-    let left = Line::from(left_spans);
-    f.render_widget(Paragraph::new(left), rows[0]);
 
-    // line 2: progress bar
+    // status / connection message lives in the bottom border
+    let msg = if let Some((m, is_err, _)) = &app.status {
+        Some((m.clone(), if *is_err { Color::Red } else { Color::White }))
+    } else if !app.player.connected {
+        Some((format!("Soloist not reachable at ws://{} (retrying)... press ? for help", app.ws_addr), Color::Red))
+    } else if !app.player.logged_in {
+        Some(("Soloist not paired: pick its device in the Spotify app once".to_string(), Color::Yellow))
+    } else {
+        None
+    };
+    let inner = Rect { x: area.x + 1, width: area.width.saturating_sub(2), ..area };
+    if inner.height < 6 || inner.width < 10 {
+        return;
+    }
+    let w = inner.width as usize;
+    let rows = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length(msg.is_some() as u16),
+    ])
+    .split(inner);
+    if let Some((m, c)) = &msg {
+        f.render_widget(Paragraph::new(m.clone()).style(Style::new().fg(*c)), rows[6]);
+    }
+
+    // ---- header: time / status | title, artist - album | volume / flags ----
+    let p = &app.player;
     let pos = p.position_ms();
     let dur = p.duration_ms();
-    let label = format!("{}/{} ", fmt_time(pos), fmt_time(dur));
-    let bar_w = (rows[1].width as usize).saturating_sub(label.len());
-    app.progress_rect = Rect { x: rows[1].x + label.len() as u16, y: rows[1].y, width: bar_w as u16, height: 1 };
-    let filled = if dur > 0 { (bar_w as f64 * pos as f64 / dur as f64) as usize } else { 0 }.min(bar_w);
-    let bar_line = if nerd {
-        // thick line for the played part, a knob at the position, thin dim line for the rest
-        let played = filled.saturating_sub(1);
-        let knob = if filled > 0 || dur > 0 { "\u{25cf}" } else { "\u{2500}" };
-        let rest = bar_w.saturating_sub(played + 1);
-        Line::from(vec![
-            Span::raw(label),
-            Span::styled("\u{2501}".repeat(played), Style::new().fg(ACCENT)),
-            Span::styled(knob, Style::new().fg(ACCENT)),
-            Span::styled("\u{2500}".repeat(rest), Style::new().fg(Color::DarkGray)),
-        ])
-    } else {
-        let mut bar = String::new();
-        for i in 0..bar_w {
-            bar.push(if i + 1 == filled { '>' } else if i < filled { '=' } else { '-' });
-        }
-        Line::from(vec![Span::raw(label), Span::styled(bar, Style::new().fg(ACCENT))])
+    let status = match p.status {
+        Status::Playing => "[playing]",
+        Status::Paused => "[paused]",
+        Status::Buffering => "[buffering]",
+        Status::Idle => "[stopped]",
     };
-    f.render_widget(Paragraph::new(bar_line), rows[1]);
+    let (title, artist, album) = match &p.item {
+        Some(i) => (i.name.clone(), i.artist.clone(), i.album.clone()),
+        None => Default::default(),
+    };
+    let rep = |on: bool, c: char| if on { c } else { '-' };
+    let flags = format!(
+        "[{}{}{}---]",
+        rep(p.repeat != Repeat::Off, 'r'),
+        rep(p.shuffle, 'z'),
+        rep(p.repeat == Repeat::Track, 's')
+    );
+    let l1_centre = if title.is_empty() {
+        vec![]
+    } else {
+        vec![
+            Span::styled("─┤ ", dim),
+            Span::styled(title, Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+            Span::styled(" ├─", dim),
+        ]
+    };
+    let l2_centre = if artist.is_empty() && album.is_empty() {
+        vec![]
+    } else {
+        vec![
+            Span::styled(format!("{artist} - "), Style::new().fg(ORANGE).add_modifier(Modifier::BOLD)),
+            Span::styled(album, Style::new().fg(Color::Cyan)),
+        ]
+    };
+    let hdr = vec![
+        three(
+            w,
+            vec![Span::styled(format!("{}/{}", fmt_time(pos), fmt_time(dur)), Style::new().add_modifier(Modifier::BOLD))],
+            l1_centre,
+            vec![Span::styled(format!("Vol: {}%", p.volume), Style::new().add_modifier(Modifier::BOLD))],
+        ),
+        three(
+            w,
+            vec![Span::styled(status, Style::new().add_modifier(Modifier::BOLD))],
+            l2_centre,
+            vec![Span::styled(flags, Style::new().add_modifier(Modifier::BOLD))],
+        ),
+    ];
+    f.render_widget(Paragraph::new(hdr), rows[0]);
 
-    // line 3: message or connection state
-    let line = if let Some((m, is_err, _)) = &app.status {
-        Line::styled(m.clone(), Style::new().fg(if *is_err { Color::Red } else { Color::White }))
-    } else if !p.connected {
-        Line::styled(
-            format!("Soloist not reachable at ws://{} (retrying)... press ? for help", app.ws_addr),
-            Style::new().fg(Color::Red),
-        )
-    } else if !p.logged_in {
-        Line::styled("Soloist not paired: pick its device in the Spotify app once", Style::new().fg(Color::Yellow))
+    // ---- rule, title, rule ----
+    let rule = || Paragraph::new("─".repeat(w)).style(dim);
+    f.render_widget(rule(), rows[1]);
+    let bold = Style::new().add_modifier(Modifier::BOLD);
+    let mut head: Vec<Span> = Vec::new();
+    match app.screen {
+        Screen::Queue => {
+            let total: u64 = app.queue.entries.iter().map(|e| e.duration_ms).sum();
+            let n = app.queue.entries.len();
+            head.push(Span::styled(
+                format!("Queue ({n} item{}, length: {})", if n == 1 { "" } else { "s" }, long_time(total)),
+                bold,
+            ));
+        }
+        Screen::Browse | Screen::Search => {
+            let (name, n) = app.cur_ref().map(|fr| (fr.title.clone(), fr.entries.len())).unwrap_or_default();
+            if app.screen == Screen::Search && app.search.len() <= 1 {
+                head.push(Span::styled("Search  ", bold));
+                for k in Kind::SEARCH {
+                    let st = if k == app.search_kind { Style::new().fg(ACCENT).add_modifier(Modifier::BOLD) } else { dim };
+                    head.push(Span::styled(format!("[{}] ", k.label()), st));
+                }
+            } else {
+                let name = if app.screen == Screen::Browse { format!("Library \u{203a} {name}").replace("Library \u{203a} Library", "Library") } else { name };
+                head.push(Span::styled(format!("{name} ({n} item{})", if n == 1 { "" } else { "s" }), bold));
+            }
+        }
+    }
+    let hw: usize = head.iter().map(|s| s.content.width()).sum();
+    head.insert(0, Span::raw(" ".repeat(w.saturating_sub(hw) / 2)));
+    f.render_widget(Paragraph::new(Line::from(head)), rows[2]);
+    f.render_widget(rule(), rows[3]);
+
+    // ---- body ----
+    app.body_height = rows[4].height as usize;
+    if app.screen == Screen::Queue {
+        draw_queue_body(f, app, rows[4]);
     } else {
-        Line::styled(
-            format!("{}  ? help  q quit", if p.context.is_empty() { String::new() } else { format!("Context: {}  ", p.context) }),
-            Style::new().fg(Color::DarkGray),
-        )
+        draw_body(f, app, rows[4]);
+    }
+
+    // ---- progress bar (bottom row) ----
+    let bar = rows[5];
+    app.progress_rect = bar;
+    let filled = if dur > 0 { (bar.width as f64 * pos as f64 / dur as f64) as usize } else { 0 }.min(bar.width as usize);
+    f.render_widget(Paragraph::new("▬".repeat(filled)).style(Style::new().fg(ACCENT)), bar);
+}
+
+fn draw_queue_body(f: &mut Tui, app: &mut App, body: Rect) {
+    let dim = Style::new().fg(Color::DarkGray);
+    let h = body.height as usize;
+    let mut art_cols = 0u16;
+    if !app.art.url.is_empty() && body.width >= 50 && body.height >= 3 {
+        let ratio = app.cell_ratio.clamp(1.0, 3.0);
+        let mut ah = body.height;
+        let mut aw = (ah as f32 * ratio).round() as u16;
+        let max_w = body.width * 40 / 100;
+        if aw > max_w {
+            aw = max_w;
+            ah = ((aw as f32 / ratio).round() as u16).clamp(1, body.height);
+        }
+        if aw >= 4 {
+            let r = Rect { x: body.x, y: body.y, width: aw, height: ah };
+            if app.kitty {
+                if app.art.img.is_some() {
+                    app.art_slot = Some(r);
+                }
+            } else {
+                draw_art(f, app, r);
+            }
+            art_cols = aw + 2;
+        }
+    }
+    let list = Rect { x: body.x + art_cols, width: body.width.saturating_sub(art_cols), ..body };
+    let lw = list.width as usize;
+    let playing_uri = app.player.item.as_ref().map(|i| i.uri.clone());
+    let fr = &mut app.queue;
+    if fr.sel < fr.top {
+        fr.top = fr.sel;
+    } else if h > 0 && fr.sel >= fr.top + h {
+        fr.top = fr.sel + 1 - h;
+    }
+    if fr.entries.is_empty() {
+        f.render_widget(
+            Paragraph::new("Queue is empty (play something, or press space on a song to queue it)").style(dim),
+            list,
+        );
+    } else {
+        let c1 = lw * 30 / 100;
+        let c2 = lw * 40 / 100;
+        let mut lines: Vec<Line> = Vec::new();
+        for (i, e) in fr.entries.iter().enumerate().skip(fr.top).take(h) {
+            let is_playing = playing_uri.as_deref() == Some(e.uri.as_str()) && !e.uri.is_empty();
+            let bold = if is_playing { Modifier::BOLD } else { Modifier::empty() };
+            let (s1, s2, s3) = if i == fr.sel {
+                let st = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD).fg(ACCENT);
+                (st, st, st)
+            } else {
+                (
+                    Style::new().fg(ACCENT).add_modifier(bold),
+                    Style::new().add_modifier(bold),
+                    Style::new().fg(Color::Cyan).add_modifier(bold),
+                )
+            };
+            lines.push(Line::from(vec![
+                Span::styled(fit(&e.artist, c1.saturating_sub(3)) + "   ", s1),
+                Span::styled(fit(&e.name, c2.saturating_sub(3)) + "   ", s2),
+                Span::styled(fit(&e.album, lw.saturating_sub(c1 + c2)), s3),
+            ]));
+        }
+        f.render_widget(Paragraph::new(lines), list);
+    }
+
+}
+
+/// Half-block rendering: foreground = upper pixel, background = lower pixel.
+fn draw_art(f: &mut Tui, app: &mut App, r: Rect) {
+    let Some(img) = &app.art.img else {
+        f.render_widget(Paragraph::new("…").style(Style::new().fg(Color::DarkGray)), r);
+        return;
     };
-    f.render_widget(Paragraph::new(line), rows[2]);
+    let key = (r.width, r.height);
+    if app.art.scaled.as_ref().map(|(k, _)| *k) != Some(key) {
+        let scaled = image::imageops::resize(img, r.width as u32, r.height as u32 * 2, image::imageops::FilterType::Triangle);
+        app.art.scaled = Some((key, scaled));
+    }
+    let (_, px) = app.art.scaled.as_ref().unwrap();
+    let c = |x: u32, y: u32| {
+        let p = px.get_pixel(x, y);
+        Color::Rgb(p[0], p[1], p[2])
+    };
+    let lines: Vec<Line> = (0..r.height as u32)
+        .map(|y| {
+            Line::from(
+                (0..r.width as u32)
+                    .map(|x| Span::styled("\u{2580}", Style::new().fg(c(x, y * 2)).bg(c(x, y * 2 + 1))))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), r);
+}
+
+fn lines_len(l: &Line) -> usize {
+    l.spans.iter().map(|s| s.content.width()).sum()
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -517,6 +578,25 @@ mod tests {
         term.draw(|f| draw(f, a)).unwrap();
         let buf = term.backend().buffer().clone();
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[tokio::test]
+    async fn queue_view_layout() {
+        let mut a = app();
+        a.screen = Screen::Queue;
+        a.queue.entries = (0..30).map(track).collect();
+        a.player.item = Some(a.queue.entries[3].clone());
+        a.player.volume = 100;
+        a.art.url = "x".into();
+        a.art.img = Some(image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 30])));
+        for (w, h) in [(120, 30), (60, 12), (30, 5), (4, 3)] {
+            let t = screen_text(&mut a, w, h);
+            if w == 120 {
+                assert!(t.contains("Queue (30 items, length: 1 hour, 40 minutes, 0 seconds)"), "{t}");
+                assert!(t.contains('\u{2580}'), "{t}");
+                println!("{t}");
+            }
+        }
     }
 
     #[tokio::test]
