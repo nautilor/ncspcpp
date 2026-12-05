@@ -44,6 +44,8 @@ pub fn spawn(addr: String, tx: UnboundedSender<Msg>, mut cmds: UnboundedReceiver
                     let (mut sink, mut stream) = ws.split();
                     let _ = sink.send(Message::text(cmd("get_auth_state").to_string())).await;
                     let _ = sink.send(Message::text(cmd("get_state").to_string())).await;
+                    // get_state does not include the queue: ask for it so it survives an app restart
+                    let _ = sink.send(Message::text(cmd("get_queue").to_string())).await;
                     loop {
                         tokio::select! {
                             frame = stream.next() => match frame {

@@ -76,6 +76,7 @@ fn draw_body(f: &mut Tui, app: &mut App, area: Rect) {
         Screen::Queue => Some(&mut app.queue),
         Screen::Browse => app.browse.last_mut(),
         Screen::Search => app.search.last_mut(),
+        Screen::Visualizer => return,
     }) else {
         f.render_widget(Paragraph::new("Press / to search").style(Style::new().fg(Color::DarkGray)), area);
         return;
@@ -311,6 +312,9 @@ fn draw_screen(f: &mut Tui, app: &mut App, area: Rect) {
                 bold,
             ));
         }
+        Screen::Visualizer => {
+            head.push(Span::styled(format!("Music visualizer ({})", if app.viz_wave { "wave" } else { "spectrum" }), bold));
+        }
         Screen::Browse | Screen::Search => {
             let (name, n) = app.cur_ref().map(|fr| (fr.title.clone(), fr.entries.len())).unwrap_or_default();
             if app.screen == Screen::Search && app.search.len() <= 1 {
@@ -334,6 +338,8 @@ fn draw_screen(f: &mut Tui, app: &mut App, area: Rect) {
     app.body_height = rows[4].height as usize;
     if app.screen == Screen::Queue {
         draw_queue_body(f, app, rows[4]);
+    } else if app.screen == Screen::Visualizer {
+        draw_viz(f, app, rows[4]);
     } else {
         draw_body(f, app, rows[4]);
     }
@@ -343,6 +349,103 @@ fn draw_screen(f: &mut Tui, app: &mut App, area: Rect) {
     app.progress_rect = bar;
     let filled = if dur > 0 { (bar.width as f64 * pos as f64 / dur as f64) as usize } else { 0 }.min(bar.width as usize);
     f.render_widget(Paragraph::new("▬".repeat(filled)).style(Style::new().fg(ACCENT)), bar);
+}
+
+fn bar_color(frac: f32) -> Color {
+    if frac < 0.5 {
+        Color::Green
+    } else if frac < 0.8 {
+        Color::Yellow
+    } else {
+        Color::Red
+    }
+}
+
+/// Spectrum bars (eighth blocks) or a braille waveform of the audio being played.
+fn draw_viz(f: &mut Tui, app: &mut App, area: Rect) {
+    let dim = Style::new().fg(Color::DarkGray);
+    let (w, h) = (area.width as usize, area.height as usize);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let Some(viz) = &app.viz else { return };
+    let d = viz.data.lock().unwrap();
+    if let Some(e) = &d.error {
+        f.render_widget(Paragraph::new(format!("Visualizer unavailable: {e}")).style(Style::new().fg(Color::Red)), area);
+        return;
+    }
+    if !d.got_audio {
+        f.render_widget(Paragraph::new("Listening for audio... (play something)").style(dim), area);
+        return;
+    }
+    let mut lines: Vec<Line> = Vec::new();
+    if app.viz_wave {
+        // braille canvas: 2x4 dots per cell
+        let (pw, ph) = (w * 2, h * 4);
+        let mut dots = vec![false; pw * ph];
+        let n = d.wave.len().max(1);
+        let y_of = |x: usize| {
+            let s = d.wave.get(x * n / pw).copied().unwrap_or(0.0) * 2.5;
+            (((1.0 - s.clamp(-1.0, 1.0)) / 2.0) * (ph - 1) as f32).round() as usize
+        };
+        let mut prev = y_of(0);
+        for x in 0..pw {
+            let y = y_of(x);
+            for yy in prev.min(y)..=prev.max(y) {
+                dots[yy * pw + x] = true;
+            }
+            prev = y;
+        }
+        const BIT: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+        for cy in 0..h {
+            let mut row = String::new();
+            for cx in 0..w {
+                let mut bits = 0;
+                for (dy, b) in BIT.iter().enumerate() {
+                    for (dx, bit) in b.iter().enumerate() {
+                        if dots[(cy * 4 + dy) * pw + cx * 2 + dx] {
+                            bits |= bit;
+                        }
+                    }
+                }
+                row.push(char::from_u32(0x2800 + bits).unwrap());
+            }
+            lines.push(Line::styled(row, Style::new().fg(Color::Green)));
+        }
+    } else {
+        const EIGHTHS: [char; 8] = ['\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}', '\u{2587}', '\u{2588}'];
+        // one column per bar, resampled from the bands
+        let b = &d.bands;
+        let vals: Vec<f32> = (0..w)
+            .map(|x| {
+                let pos = x as f32 * (b.len() - 1) as f32 / (w.max(2) - 1) as f32;
+                let i = pos.floor() as usize;
+                let t = pos - i as f32;
+                b[i] * (1.0 - t) + b[(i + 1).min(b.len() - 1)] * t
+            })
+            .collect();
+        for row in 0..h {
+            let from_bottom = h - 1 - row;
+            let spans: Vec<Span> = vals
+                .iter()
+                .map(|v| {
+                    let eighths = (v * h as f32 * 8.0).round() as usize;
+                    let full = eighths / 8;
+                    let ch = if from_bottom < full {
+                        '\u{2588}'
+                    } else if from_bottom == full && eighths % 8 > 0 {
+                        EIGHTHS[eighths % 8 - 1]
+                    } else {
+                        ' '
+                    };
+                    Span::styled(ch.to_string(), Style::new().fg(bar_color(from_bottom as f32 / h as f32)))
+                })
+                .collect();
+            lines.push(Line::from(spans));
+        }
+    }
+    drop(d);
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 fn draw_queue_body(f: &mut Tui, app: &mut App, body: Rect) {
@@ -451,7 +554,7 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 const HELP: &str = "\
- Views        1 queue   2 library   3 search   / search Spotify   Tab search type
+ Views        1 queue   2 library   3 search   4 visualizer (v spectrum/wave)   / search   Tab search type
  Find         F find in this list   ] next match   [ previous match
  Move         j/k up/down   g/G top/bottom   PgUp/PgDn   Enter/l open or play   h/Backspace back
  Playback     Enter play song (in its album/playlist)   P play album/playlist/artist
@@ -565,7 +668,7 @@ mod tests {
                     a.modal = modal;
                     term.draw(|f| draw(f, &mut a)).unwrap();
                 }
-                for scr in [Screen::Queue, Screen::Search, Screen::Browse] {
+                for scr in [Screen::Queue, Screen::Search, Screen::Browse, Screen::Visualizer] {
                     a.screen = scr;
                     term.draw(|f| draw(f, &mut a)).unwrap();
                 }
@@ -595,6 +698,24 @@ mod tests {
                 assert!(t.contains("Queue (30 items, length: 1 hour, 40 minutes, 0 seconds)"), "{t}");
                 assert!(t.contains('\u{2580}'), "{t}");
                 println!("{t}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn visualizer_renders() {
+        let mut a = app();
+        a.screen = Screen::Visualizer;
+        let bands = (0..crate::viz::BANDS).map(|i| 1.0 - i as f32 / crate::viz::BANDS as f32).collect();
+        let wave = (0..1024).map(|i| (i as f32 / 20.0).sin() * 0.4).collect();
+        a.viz = Some(crate::viz::Viz::fake(crate::viz::VizData { bands, wave, error: None, got_audio: true }));
+        for wavemode in [false, true] {
+            a.viz_wave = wavemode;
+            for (w, h) in [(80, 20), (3, 7), (200, 60)] {
+                let t = screen_text(&mut a, w, h);
+                if w == 80 {
+                    println!("{t}");
+                }
             }
         }
     }

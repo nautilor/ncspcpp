@@ -81,6 +81,10 @@ List rows use [Nerd Font](https://www.nerdfonts.com/) glyphs (heart for liked so
 
 All views share ncmpcpp's alternative UI layout: a two-line status header (time, state, title, artist - album, volume, flags), a centered screen title between rules, the list, and a progress bar on the bottom row. The queue (`1`) adds cover art and artist / title / album columns. The cover is drawn with the kitty graphics protocol on kitty, ghostty and WezTerm, and with half-block characters elsewhere (and inside tmux). Force it with `cover_art = "kitty"` or `"blocks"` in the config.
 
+## Visualizer
+
+Key `4` shows a music visualizer: spectrum bars, or a waveform with `v`. Soloist has no audio tap, so it listens to your system output through `parec` (PipeWire's PulseAudio layer or PulseAudio) on `@DEFAULT_MONITOR@`, which means it reacts to anything you play. Capture only runs while the visualizer is open. Change the source with `visualizer_source` (see `pactl list short sources`).
+
 ## Keys
 
 `?` shows this in the client.

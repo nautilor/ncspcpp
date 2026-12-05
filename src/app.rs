@@ -31,6 +31,7 @@ pub enum Screen {
     Queue,
     Browse,
     Search,
+    Visualizer,
 }
 
 pub enum InputAction {
@@ -79,6 +80,12 @@ pub struct App {
     pub nerd: bool,
     /// Cover of the current track: url, decoded image, cached half-block scaling.
     pub art: Art,
+    pub viz: Option<crate::viz::Viz>,
+    /// Visualizer style: false = spectrum, true = waveform.
+    pub viz_wave: bool,
+    pub viz_source: String,
+    /// Empty frame standing in for the visualizer screen.
+    blank: Frame,
     /// Full track details (artist, album) for playing items Soloist reports without them.
     meta: std::collections::HashMap<String, Entry>,
     meta_asked: HashSet<String>,
@@ -118,6 +125,10 @@ impl App {
             quit: false,
             nerd: true,
             art: Art::default(),
+            viz: None,
+            viz_wave: false,
+            viz_source: "@DEFAULT_MONITOR@".into(),
+            blank: Frame::new("Visualizer", Source::Queue),
             meta: Default::default(),
             meta_asked: HashSet::new(),
             art_slot: None,
@@ -152,6 +163,7 @@ impl App {
     pub fn cur(&mut self) -> &mut Frame {
         match self.screen {
             Screen::Queue => &mut self.queue,
+            Screen::Visualizer => &mut self.blank,
             Screen::Browse => self.browse.last_mut().expect("browse stack never empty"),
             Screen::Search => {
                 if self.search.is_empty() {
@@ -165,6 +177,7 @@ impl App {
     pub fn cur_ref(&self) -> Option<&Frame> {
         match self.screen {
             Screen::Queue => Some(&self.queue),
+            Screen::Visualizer => Some(&self.blank),
             Screen::Browse => self.browse.last(),
             Screen::Search => self.search.last(),
         }
@@ -318,6 +331,15 @@ impl App {
         });
     }
 
+    /// Capture audio only while the visualizer screen is showing.
+    pub fn sync_viz(&mut self) {
+        match (self.screen == Screen::Visualizer, self.viz.is_some()) {
+            (true, false) => self.viz = Some(crate::viz::Viz::start(self.viz_source.clone())),
+            (false, true) => self.viz = None,
+            _ => {}
+        }
+    }
+
     /// Fetch the cover of the current track when it changes.
     fn sync_art(&mut self) {
         self.fill_item();
@@ -349,6 +371,11 @@ impl App {
                 }
                 self.sync_art();
                 self.publish();
+                if v.get("type").and_then(Value::as_str) == Some("auth_state") && self.player.logged_in {
+                    // queries need a logged-in session; re-ask now that it is
+                    self.send(cmd("get_state"));
+                    self.send(cmd("get_queue"));
+                }
                 if v.get("type").and_then(Value::as_str) == Some("auth_state")
                     && !self.player.logged_in
                 {
@@ -686,6 +713,8 @@ impl App {
             }
             KeyCode::Char('2') => self.screen = Screen::Browse,
             KeyCode::Char('3') => self.screen = Screen::Search,
+            KeyCode::Char('4') => self.screen = Screen::Visualizer,
+            KeyCode::Char('v') if self.screen == Screen::Visualizer => self.viz_wave = !self.viz_wave,
             KeyCode::Char('/') => {
                 self.modal = Modal::Input { title: "Search Spotify".into(), buf: self.search_q.clone(), action: InputAction::Search }
             }

@@ -16,6 +16,8 @@ pub struct Config {
     /// Cover art in the queue view: "auto" (kitty protocol if the terminal supports it, else
     /// half-blocks), "kitty", or "blocks".
     pub cover_art: String,
+    /// Audio source the visualizer listens to (`pactl list short sources`); default is the output monitor.
+    pub visualizer_source: String,
     pub soloist: SoloistConfig,
 }
 
@@ -40,7 +42,7 @@ pub struct SoloistConfig {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { client_id: String::new(), redirect_port: 8898, mpris: true, nerd_fonts: true, cover_art: "auto".into(), soloist: SoloistConfig::default() }
+        Config { client_id: String::new(), redirect_port: 8898, mpris: true, nerd_fonts: true, cover_art: "auto".into(), visualizer_source: "@DEFAULT_MONITOR@".into(), soloist: SoloistConfig::default() }
     }
 }
 
@@ -72,6 +74,9 @@ nerd_fonts = true
 # Cover art in the queue view: "auto" (kitty graphics protocol when supported, else half-blocks),
 # "kitty" (force protocol) or "blocks" (always half-blocks).
 cover_art = "auto"
+# Visualizer (key 4) audio source: whatever your speakers play. Needs `parec` (PipeWire or PulseAudio).
+# List sources with `pactl list short sources`.
+visualizer_source = "@DEFAULT_MONITOR@"
 
 [soloist]
 # Address of Soloist's WebSocket API: soloist --device-name ncspcpp --api-key KEY --ws 127.0.0.1:9090

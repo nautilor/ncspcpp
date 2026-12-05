@@ -8,6 +8,7 @@ mod mpris;
 mod notify;
 mod player;
 mod ui;
+mod viz;
 
 use anyhow::{Context, Result};
 use app::{App, Msg};
@@ -63,6 +64,7 @@ async fn main() -> Result<()> {
     player::spawn(cfg.soloist.ws_addr.clone(), tx.clone(), ws_rx);
     let mut app = App::new(api, tx.clone(), ws_tx.clone(), cfg.soloist.device_name.clone(), cfg.soloist.ws_addr.clone());
     app.nerd = cfg.nerd_fonts;
+    app.viz_source = cfg.visualizer_source.clone();
     app.kitty = match cfg.cover_art.as_str() {
         "kitty" => true,
         "blocks" => false,
@@ -115,7 +117,9 @@ async fn run(
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut kitty = kitty::Kitty::default();
     let mut last_size = None;
+    let mut viz_tick = tokio::time::interval(Duration::from_millis(40));
     loop {
+        app.sync_viz();
         if let Ok(ws) = crossterm::terminal::window_size() {
             if ws.width > 0 && ws.height > 0 && ws.columns > 0 && ws.rows > 0 {
                 app.cell_ratio = (ws.height as f32 / ws.rows as f32) / (ws.width as f32 / ws.columns as f32);
@@ -141,6 +145,7 @@ async fn run(
                 _ => {}
             },
             Some(m) = rx.recv() => app.on_msg(m),
+            _ = viz_tick.tick(), if app.screen == app::Screen::Visualizer => {}
             _ = tick.tick() => {
                 app.expire_status();
                 if let Some(child) = soloist.as_mut() {
