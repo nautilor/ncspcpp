@@ -84,6 +84,11 @@ impl Api {
             .cloned()
     }
 
+    /// Context URI of the user's Liked Songs collection.
+    pub async fn liked_uri(&self) -> Result<String> {
+        Ok(format!("spotify:user:{}:collection", self.me().await?))
+    }
+
     /// Fetch one page for `src`; `next` is the continuation URL from the previous page.
     pub async fn fetch(&self, src: &Source, next: Option<String>) -> Result<Page> {
         let me = self.me().await.unwrap_or_default();

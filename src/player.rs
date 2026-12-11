@@ -25,6 +25,14 @@ pub fn cmd(name: &str) -> Value {
     json!({"type": "command", "command": name})
 }
 
+/// Upcoming entries to ask for. Soloist's unsolicited `queue_changed` broadcasts are capped at 10;
+/// `get_queue` with a limit returns more (0 = everything, which can be a whole Liked Songs library).
+pub const QUEUE_LIMIT: u64 = 500;
+
+pub fn get_queue() -> Value {
+    cmd_with("get_queue", json!({"limit": QUEUE_LIMIT}))
+}
+
 pub fn cmd_with(name: &str, extra: Value) -> Value {
     let mut v = cmd(name);
     if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
@@ -45,7 +53,7 @@ pub fn spawn(addr: String, tx: UnboundedSender<Msg>, mut cmds: UnboundedReceiver
                     let _ = sink.send(Message::text(cmd("get_auth_state").to_string())).await;
                     let _ = sink.send(Message::text(cmd("get_state").to_string())).await;
                     // get_state does not include the queue: ask for it so it survives an app restart
-                    let _ = sink.send(Message::text(cmd("get_queue").to_string())).await;
+                    let _ = sink.send(Message::text(get_queue().to_string())).await;
                     loop {
                         tokio::select! {
                             frame = stream.next() => match frame {
@@ -116,6 +124,8 @@ pub struct PlayerState {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub queue: Vec<Entry>,
+    /// Already played, most recent first (as Soloist sends it).
+    pub previous: Vec<Entry>,
     base_ms: u64,
     base_at: Instant,
     speed: f64,
@@ -134,6 +144,7 @@ impl PlayerState {
             shuffle: false,
             repeat: Repeat::Off,
             queue: Vec::new(),
+            previous: Vec::new(),
             base_ms: 0,
             base_at: Instant::now(),
             speed: 0.0,
@@ -260,11 +271,14 @@ impl PlayerState {
                 }
             }
             "queue_changed" => {
-                self.queue = v
-                    .get("upcoming")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(|q| q.get("item").and_then(parse_entity)).collect())
-                    .unwrap_or_default();
+                let list = |k: &str| {
+                    v.get(k)
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(|q| q.get("item").and_then(parse_entity)).collect())
+                        .unwrap_or_default()
+                };
+                self.queue = list("upcoming");
+                self.previous = list("previous");
                 return true;
             }
             _ => {}

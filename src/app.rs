@@ -73,6 +73,10 @@ pub struct App {
     pub modal: Modal,
     pub status: Option<(String, bool, Instant)>,
     pub liked: HashSet<String>,
+    /// A `get_queue` request is in flight: the next `queue_changed` is its answer, not a capped broadcast.
+    queue_asked: bool,
+    /// Index of the playing track in `queue.entries` (played tracks come before it).
+    pub queue_cur: Option<usize>,
     pub ws_addr: String,
     pub progress_rect: Rect,
     pub body_height: usize,
@@ -119,6 +123,8 @@ impl App {
             modal: Modal::None,
             status: None,
             liked: HashSet::new(),
+            queue_asked: false,
+            queue_cur: None,
             ws_addr,
             progress_rect: Rect::default(),
             body_height: 20,
@@ -297,9 +303,29 @@ impl App {
         }
     }
 
+    fn ask_queue(&mut self) {
+        self.queue_asked = true;
+        self.send(crate::player::get_queue());
+    }
+
+    /// Queue view: played tracks (oldest first), the playing track, then upcoming ones.
+    /// Indexes of the same songs stay put as playback advances, so the cursor keeps its song.
     fn rebuild_queue(&mut self) {
-        self.queue.entries = self.player.queue.clone();
+        let mut v: Vec<Entry> = self.player.previous.iter().rev().cloned().collect();
+        self.queue_cur = self.player.item.clone().map(|it| {
+            v.push(it);
+            v.len() - 1
+        });
+        v.extend(self.player.queue.iter().cloned());
+        self.queue.entries = v;
         self.queue.clamp();
+    }
+
+    fn snap_queue_to_current(&mut self) {
+        if let Some(c) = self.queue_cur {
+            self.queue.sel = c;
+            self.queue.top = c.saturating_sub(3);
+        }
     }
 
     /// Soloist sometimes reports the playing item without artist / album: complete it from the Web API.
@@ -368,13 +394,19 @@ impl App {
             Msg::Player(v) => {
                 if self.player.apply(&v) {
                     self.rebuild_queue();
+                    if std::mem::take(&mut self.queue_asked) {
+                        // answer to our get_queue: complete as far as QUEUE_LIMIT
+                    } else if self.player.queue.len() >= 10 || self.player.previous.len() >= 10 {
+                        // broadcasts stop at 10 entries: fetch the rest
+                        self.ask_queue();
+                    }
                 }
                 self.sync_art();
                 self.publish();
                 if v.get("type").and_then(Value::as_str) == Some("auth_state") && self.player.logged_in {
                     // queries need a logged-in session; re-ask now that it is
                     self.send(cmd("get_state"));
-                    self.send(cmd("get_queue"));
+                    self.ask_queue();
                 }
                 if v.get("type").and_then(Value::as_str) == Some("auth_state")
                     && !self.player.logged_in
@@ -482,6 +514,10 @@ impl App {
     // ---------- playback ----------
 
     fn play_selected(&mut self) {
+        if self.screen == Screen::Queue {
+            self.skip_to_queued();
+            return;
+        }
         let device = self.player.device_name.clone();
         let f = self.cur();
         let Some(e) = f.selected().cloned() else { return };
@@ -493,12 +529,23 @@ impl App {
                 f.entries.iter().skip(f.sel).filter(|x| x.kind == Kind::Track).take(100).map(|x| x.uri.clone()).collect(),
             ),
         };
+        let liked = matches!(f.source, Source::Liked);
         self.send(cmd("activate"));
         self.resume_at = Some(Instant::now() + Duration::from_secs(2));
         let api = self.api.clone();
         let ws = self.ws.clone();
         let name = format!("{} - {}", e.artist, e.name);
         self.spawn(async move {
+            // Liked Songs: play the whole collection starting at this track, so playback
+            // continues past what is loaded; fall back to the loaded URIs.
+            if liked {
+                if let Ok(uri) = api.liked_uri().await {
+                    let ctx = PlayReq::Context { uri, offset_uri: Some(e.uri.clone()) };
+                    if api.play(&device, &ctx).await.is_ok() {
+                        return Ok((String::new(), false));
+                    }
+                }
+            }
             if let Err(err) = api.play(&device, &req).await {
                 let _ = ws.send(cmd_with("play", json!({"uri": e.uri})));
                 return Ok((format!("Playing {name} (single track; context play failed: {err})"), false));
@@ -507,11 +554,46 @@ impl App {
         });
     }
 
+    /// Jump to the selected queue entry without replacing the queue. Soloist has no
+    /// "skip to" command, so skip forward / back once per entry between it and the playing one.
+    fn skip_to_queued(&mut self) {
+        let Some(e) = self.queue.selected().cloned() else { return };
+        let Some(cur) = self.queue_cur else {
+            self.error("Nothing is playing");
+            return;
+        };
+        let sel = self.queue.sel;
+        if sel == cur {
+            self.send(cmd_with("seek", json!({"position_ms": 0})));
+            return;
+        }
+        let (c, mut n) = if sel > cur { ("skip_next", sel - cur) } else { ("skip_prev", cur - sel) };
+        // past the first seconds, skip_prev restarts the current track instead of going back
+        if c == "skip_prev" && self.player.position_ms() > 3000 {
+            n += 1;
+        }
+        for _ in 0..n {
+            self.send(cmd(c));
+        }
+        self.info(format!("Skipping to {} - {}", e.artist, e.name));
+    }
+
     fn play_container(&mut self) {
         let device = self.player.device_name.clone();
-        let Some(e) = self.cur().selected().cloned() else { return };
+        let f = self.cur();
+        let in_liked = matches!(f.source, Source::Liked);
+        let Some(e) = f.selected().cloned() else {
+            if in_liked {
+                self.play_liked();
+            }
+            return;
+        };
+        if in_liked || matches!(e.menu, Some(Source::Liked)) {
+            self.play_liked();
+            return;
+        }
         if !matches!(e.kind, Kind::Album | Kind::Playlist | Kind::Artist) {
-            self.info("P plays an album, playlist or artist");
+            self.info("P plays an album, playlist, artist or Liked Songs");
             return;
         }
         self.send(cmd("activate"));
@@ -529,6 +611,19 @@ impl App {
                 ""
             };
             Ok((format!("Playing {}{note}", e.name), false))
+        });
+    }
+
+    /// Play the whole Liked Songs collection from the top.
+    fn play_liked(&mut self) {
+        let device = self.player.device_name.clone();
+        self.send(cmd("activate"));
+        self.resume_at = Some(Instant::now() + Duration::from_secs(2));
+        let api = self.api.clone();
+        self.spawn(async move {
+            let uri = api.liked_uri().await?;
+            api.play(&device, &PlayReq::Context { uri, offset_uri: None }).await?;
+            Ok(("Playing Liked Songs".into(), false))
         });
     }
 
@@ -710,6 +805,7 @@ impl App {
             KeyCode::Char('1') => {
                 self.screen = Screen::Queue;
                 self.rebuild_queue();
+                self.snap_queue_to_current();
             }
             KeyCode::Char('2') => self.screen = Screen::Browse,
             KeyCode::Char('3') => self.screen = Screen::Search,

@@ -305,8 +305,10 @@ fn draw_screen(f: &mut Tui, app: &mut App, area: Rect) {
     let mut head: Vec<Span> = Vec::new();
     match app.screen {
         Screen::Queue => {
-            let total: u64 = app.queue.entries.iter().map(|e| e.duration_ms).sum();
-            let n = app.queue.entries.len();
+            // count from the playing track on: played ones are listed but not "in the queue"
+            let left = &app.queue.entries[app.queue_cur.unwrap_or(0).min(app.queue.entries.len())..];
+            let total: u64 = left.iter().map(|e| e.duration_ms).sum();
+            let n = left.len();
             head.push(Span::styled(
                 format!("Queue ({n} item{}, length: {})", if n == 1 { "" } else { "s" }, long_time(total)),
                 bold,
@@ -476,6 +478,7 @@ fn draw_queue_body(f: &mut Tui, app: &mut App, body: Rect) {
     let list = Rect { x: body.x + art_cols, width: body.width.saturating_sub(art_cols), ..body };
     let lw = list.width as usize;
     let playing_uri = app.player.item.as_ref().map(|i| i.uri.clone());
+    let cur = app.queue_cur;
     let fr = &mut app.queue;
     if fr.sel < fr.top {
         fr.top = fr.sel;
@@ -492,8 +495,18 @@ fn draw_queue_body(f: &mut Tui, app: &mut App, body: Rect) {
         let c2 = lw * 40 / 100;
         let mut lines: Vec<Line> = Vec::new();
         for (i, e) in fr.entries.iter().enumerate().skip(fr.top).take(h) {
-            let is_playing = playing_uri.as_deref() == Some(e.uri.as_str()) && !e.uri.is_empty();
-            let bold = if is_playing { Modifier::BOLD } else { Modifier::empty() };
+            let is_playing = match cur {
+                Some(c) => i == c,
+                None => playing_uri.as_deref() == Some(e.uri.as_str()) && !e.uri.is_empty(),
+            };
+            let played = cur.is_some_and(|c| i < c);
+            let bold = if is_playing {
+                Modifier::BOLD
+            } else if played {
+                Modifier::DIM
+            } else {
+                Modifier::empty()
+            };
             let (s1, s2, s3) = if i == fr.sel {
                 let st = Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD).fg(ACCENT);
                 (st, st, st)
